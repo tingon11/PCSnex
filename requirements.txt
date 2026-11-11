@@ -1,0 +1,12 @@
+# PCSnex — dipendenze Python.   pip install -r requirements.txt
+# Python 3.9 o successivo. Il resto del programma usa solo la libreria standard.
+
+# Interfaccia grafica (python gui.py)
+customtkinter>=5.2,<6
+pillow>=10
+
+# Solo Windows: tabella live a schermo intero da riga di comando (python run.py)
+windows-curses; sys_platform == "win32"
+
+# Solo per creare l'eseguibile (python tools/build_exe.py): togli il commento se ti serve
+# pyinstaller>=6
