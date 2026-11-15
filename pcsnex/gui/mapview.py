@@ -273,6 +273,13 @@ class MapView(ctk.CTkFrame):
         self._rings: list[tuple] = []             # anelli pulsanti (città attive, telefono)
         self._fitted = False
         self._sig = None
+        self._base_items: dict[tuple, tuple] = {}   # (tx, ty) -> (item, PhotoImage, definitiva?)
+        self._pending_move = [0.0, 0.0]           # spostamento del mouse non ancora applicato
+        self._move_job = None
+        self._wheel_acc = 0                       # scatti della rotella non ancora applicati
+        self._wheel_at = (0, 0)
+        self._wheel_job = None
+        self.on_locate: Callable[[], None] | None = None   # pulsante "trova la mia posizione"
 
         c = self.canvas
         c.bind("<Configure>", lambda e: self.redraw())
@@ -280,9 +287,9 @@ class MapView(ctk.CTkFrame):
         c.bind("<B1-Motion>", self._motion)
         c.bind("<ButtonRelease-1>", self._release)
         c.bind("<Button-3>", self._context)
-        c.bind("<MouseWheel>", lambda e: self.zoom_at(1 if e.delta > 0 else -1, e.x, e.y))
-        c.bind("<Button-4>", lambda e: self.zoom_at(1, e.x, e.y))      # Linux
-        c.bind("<Button-5>", lambda e: self.zoom_at(-1, e.x, e.y))
+        c.bind("<MouseWheel>", lambda e: self._wheel(1 if e.delta > 0 else -1, e.x, e.y))
+        c.bind("<Button-4>", lambda e: self._wheel(1, e.x, e.y))      # Linux
+        c.bind("<Button-5>", lambda e: self._wheel(-1, e.x, e.y))
         c.bind("<Double-Button-1>", lambda e: self.zoom_at(1, e.x, e.y))
         # punti e linee sono cliccabili: passando sopra compare il riepilogo
         c.bind("<Motion>", self._hover)
@@ -320,6 +327,7 @@ class MapView(ctk.CTkFrame):
                                         command=lambda: self.on_detach and self.on_detach())
         self.detach_btn.pack(padx=3, pady=(2, 4))
         for text, cmd in (("+", lambda: self.zoom_at(1)), ("−", lambda: self.zoom_at(-1)),
+                          ("⌖", lambda: self.on_locate() if self.on_locate else self.center_home()),
                           ("⌂", self.center_home), ("◯", self.fit_world)):
             ctk.CTkButton(tools, text=text, width=30, height=28, corner_radius=4, fg_color="transparent",
                           hover_color=theme.HOVER, text_color=theme.TEXT_SOFT, font=(theme.mono_font(), 14),
@@ -381,12 +389,12 @@ class MapView(ctk.CTkFrame):
         if not geo_ok:
             notes.append(tr("Database delle città assente: scarica DB-IP City Lite nel tab Config."))
         if self.home is None:
-            notes.append(tr("Imposta la tua posizione nel tab Config (o rilevala dall'IP pubblico)."))
+            notes.append(tr("Imposta la tua posizione: pulsante ⌖ (localizzazione di Windows) o clic destro sulla mappa."))
         if unlocated:
             notes.append(tr("{n} destinazioni senza posizione (IP privati o non presenti nel database).", n=unlocated))
         self.set_note("\n  ".join(notes))
-        if self.active and not self._zoom:
-            if heat_changed and self.heat and not self._drag and not self._glide:
+        if self.active and not self._zoom and not self._drag and not self._glide:
+            if heat_changed and self.heat:
                 self.redraw()                      # cambia la colorazione degli stati: anche lo sfondo
             else:
                 self._draw_overlay()
@@ -417,11 +425,27 @@ class MapView(ctk.CTkFrame):
         self.cx, self.cy = project(25, 10 if self.home is None else self.home[1], z)
         self.redraw()
 
-    def center_home(self) -> None:
+    def center_home(self, z: int | None = None) -> None:
         if self.home:
-            self.z = max(self.z, 4)
+            self._glide = None
+            self.z = max(1, min(self.max_zoom(), z if z is not None else max(self.z, 6)))
             self.cx, self.cy = project(*self.home, self.z)
             self.redraw()
+
+    def _wheel(self, step: int, x: int, y: int) -> None:
+        self._wheel_acc += step
+        self._wheel_at = (x, y)
+        if self._wheel_job is None:
+            self._wheel_job = self.after(30, self._wheel_go)
+
+    def _wheel_go(self) -> None:
+        if self._zoom:                             # zoom ancora in corso: si accoda, non lo si tronca
+            self._wheel_job = self.after(20, self._wheel_go)
+            return
+        self._wheel_job = None
+        step, self._wheel_acc = max(-3, min(3, self._wheel_acc)), 0
+        if step:
+            self.zoom_at(step, *self._wheel_at)
 
     def zoom_at(self, step: int, sx: float | None = None, sy: float | None = None, animate: bool = True) -> None:
         """Zoom di `step` livelli tenendo fermo il punto (sx, sy): progressivo, in pochi fotogrammi."""
@@ -510,6 +534,7 @@ class MapView(ctk.CTkFrame):
         self.cy = n / 2 if n <= h else max(h / 2, min(n - h / 2, self.cy))
 
     def _press(self, e) -> None:
+        self._pending_move = [0.0, 0.0]
         if self._zoom:
             self._zoom_finish()
         if self._glide:
@@ -538,12 +563,31 @@ class MapView(ctk.CTkFrame):
         self._moved += abs(dx) + abs(dy)
         self._drag_acc += abs(dx) + abs(dy)
         self._vel = self._vel[-5:] + [(time.monotonic(), e.x, e.y)]
-        self._shift(dx, dy)                    # durante il trascinamento spostiamo e basta...
-        if self._drag_acc > 220:               # ...ma ogni tanto si ridisegna: niente bordi vuoti
-            self._drag_acc = 0
-            self.redraw()
+        # i mouse moderni mandano centinaia di eventi al secondo: si sposta al massimo una volta per fotogramma
+        self._pending_move[0] += dx
+        self._pending_move[1] += dy
+        if self._move_job is None:
+            self._move_job = self.after(1000 // 90, self._apply_move)
+
+    def _apply_move(self) -> None:
+        self._move_job = None
+        dx, dy = self._pending_move
+        self._pending_move = [0.0, 0.0]
+        if not dx and not dy:
+            return
+        try:
+            self._shift(dx, dy)                # durante il trascinamento spostiamo e basta...
+            if self._drag_acc > 48:            # ...e si aggiungono solo le tile che entrano nello schermo
+                self._drag_acc = 0
+                self._fill_base()
+        except tk.TclError:
+            pass
 
     def _release(self, e) -> None:
+        if self._move_job is not None:
+            self.after_cancel(self._move_job)
+            self._move_job = None
+            self._apply_move()
         self._drag = None
         if self._moved > 3:
             # inerzia: se il mouse era in movimento al rilascio, la mappa continua e rallenta
@@ -585,8 +629,8 @@ class MapView(ctk.CTkFrame):
         if math.hypot(g[0], g[1]) < 40:
             self._glide = None
             self.redraw()
-        elif g[3] % 5 == 0:
-            self.redraw()
+        elif g[3] % 3 == 0:
+            self._fill_base()
 
     def _nearest_path(self, x, y, radius: float = 12) -> dict | None:
         best, bd = None, radius
@@ -638,6 +682,7 @@ class MapView(ctk.CTkFrame):
             return self.fit_world()
         self._clamp()
         self.canvas.delete("all")
+        self._base_items = {}
         self._draw_base()
         self._draw_overlay()
 
@@ -659,9 +704,10 @@ class MapView(ctk.CTkFrame):
             y0, y1 = max(0, math.floor(-oy / TILE)), min(n - 1, math.floor((h - oy) / TILE))
             for ty in range(y0, y1 + 1):
                 for tx in range(x0, x1 + 1):
-                    img = self._vtile(self.z, tx % n, ty)
+                    img, final = self._vtile_ex(self.z, tx % n, ty)
                     if img is not None:
-                        c.create_image(tx * TILE + ox, ty * TILE + oy, image=img, anchor="nw", tags=("base",))
+                        it = c.create_image(tx * TILE + ox, ty * TILE + oy, image=img, anchor="nw", tags=("base",))
+                        self._base_items[(tx, ty)] = (it, img, final)
             self._draw_heat()
             self._draw_places(st)
             return
@@ -1150,12 +1196,57 @@ class MapView(ctk.CTkFrame):
                 self._tiles.pop(("v",) + key[:4], None)
                 got = True
         if got and self._vredraw is None:
-            # più tile arrivano insieme: un solo ridisegno
-            self._vredraw = self.after(40, self._vredraw_now)
+            # più tile arrivano insieme: un solo aggiornamento, solo delle tile
+            self._vredraw = self.after(30, self._vredraw_now)
 
     def _vredraw_now(self) -> None:
         self._vredraw = None
-        self.redraw()
+        if self._zoom:
+            return
+        if self._base_items or self._drag or self._glide:
+            self._fill_base()
+        else:
+            self.redraw()
+
+    def _fill_base(self) -> None:
+        """Aggiunge le tile che mancano sullo schermo (o sostituisce quelle provvisorie) senza toccare il resto:
+        è quello che rende fluidi trascinamento, inerzia e arrivo delle tile."""
+        if not self._vector_on() or self._zoom:
+            return
+        c = self.canvas
+        w, h = c.winfo_width(), c.winfo_height()
+        ox, oy = self._offset()
+        n = 1 << self.z
+        x0, x1 = math.floor(-ox / TILE), math.floor((w - ox) / TILE)
+        y0, y1 = max(0, math.floor(-oy / TILE)), min(n - 1, math.floor((h - oy) / TILE))
+        lowest = None
+        for ty in range(y0, y1 + 1):
+            for tx in range(x0, x1 + 1):
+                old = self._base_items.get((tx, ty))
+                if old is not None and old[2]:
+                    continue
+                img, final = self._vtile_ex(self.z, tx % n, ty)
+                if img is None or (old is not None and not final):
+                    continue
+                if old is not None:
+                    c.itemconfigure(old[0], image=img)
+                    self._base_items[(tx, ty)] = (old[0], img, final)
+                    continue
+                it = c.create_image(tx * TILE + ox, ty * TILE + oy, image=img, anchor="nw", tags=("base",))
+                c.tag_lower(it)                    # sotto stati colorati, nomi e connessioni
+                self._base_items[(tx, ty)] = (it, img, final)
+                lowest = it
+        # le tile lontane dallo schermo si tolgono (altrimenti il trascinamento lungo le accumula)
+        if len(self._base_items) > 160:
+            for key in [k for k in self._base_items if not (x0 - 2 <= k[0] <= x1 + 2 and y0 - 2 <= k[1] <= y1 + 2)]:
+                c.delete(self._base_items.pop(key)[0])
+        return lowest
+
+    def _vtile_ex(self, z: int, x: int, y: int):
+        """(immagine, definitiva?): False quando è la tile "madre" ingrandita in attesa di quella vera."""
+        style = "dark" if self.dark else "light"
+        final = ("v", style, z, x, y) in self._tiles or (style, z, x, y) in self._vpil
+        return self._vtile(z, x, y), final
 
     def _vtile(self, z: int, x: int, y: int):
         style = "dark" if self.dark else "light"

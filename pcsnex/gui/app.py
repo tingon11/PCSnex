@@ -28,7 +28,7 @@ from tkinter import filedialog
 import customtkinter as ctk
 
 from .. import DEFAULT_PORT, __version__
-from .. import winapi
+from .. import pcloc, winapi
 from ..collector import LocalCollector
 from ..paths import FROZEN, HOME_DIR as HERE, MANUAL_DIR, manual_path
 from ..export import export_all
@@ -194,6 +194,8 @@ class App(AnalysisMixin, ctk.CTk):
             if not self.is_admin:
                 self._hint(tr(ADMIN_HINT))
             self.after(300, lambda: self._run_bg(self._detect))
+            if self.settings.home_lat is None:      # primo avvio: la posizione la chiediamo subito a Windows
+                self.after(800, lambda: self._job("home", lambda: self._home_from_windows(quiet=True)))
 
     # ================================================================ costruzione
     def _build(self) -> None:
@@ -463,6 +465,7 @@ class App(AnalysisMixin, ctk.CTk):
         self.map.set_home(self.settings.home_lat, self.settings.home_lon, self.settings.home_name)
         self.map.on_detach = lambda: self._toggle_float("map")
         self.map.on_home = self._home_from_map
+        self.map.on_locate = self._locate_me
         self.map.heat = self.settings.map_heat
         self.map.heat_btn.configure(text_color=theme.ACCENT if self.map.heat else theme.TEXT_FAINT)
         self.map.on_heat = self._set_map_heat
@@ -689,10 +692,11 @@ class App(AnalysisMixin, ctk.CTk):
         pos.grid(row=1, column=0, sticky="nsew", padx=(0, theme.GAP // 2), pady=(0, theme.GAP))
         b = pos.body
         b.grid_columnconfigure(1, weight=1)
-        note(b, tr("È il punto da cui partono le linee sulla mappa (questo PC). Il modo più preciso è sceglierla "
-                   "con il clic destro sulla mappa oppure inserirla a mano. Il rilevamento dall'IP pubblico (chiesto "
-                   "ad api.ipify.org e cercato nel database delle città) è solo indicativo: può sbagliare di decine "
-                   "di chilometri.")).grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 6))
+        note(b, tr("È il punto da cui partono le linee sulla mappa (questo PC). Il modo più preciso è 'Da Windows', "
+                   "che usa il servizio di localizzazione del PC (Wi-Fi, GPS se c'è: di solito entro 100 m); in "
+                   "alternativa sceglila con il clic destro sulla mappa o inseriscila a mano. Il rilevamento dall'IP "
+                   "pubblico (chiesto ad api.ipify.org e cercato nel database delle città) è solo indicativo: può "
+                   "sbagliare di decine di chilometri.")).grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 6))
         self.e_lat = field(b, 1, tr("LATITUDINE"))
         self.e_lon = field(b, 2, tr("LONGITUDINE"))
         self.e_home = field(b, 3, tr("NOME"))
@@ -703,6 +707,8 @@ class App(AnalysisMixin, ctk.CTk):
         row = ctk.CTkFrame(b, fg_color="transparent")
         row.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(8, 0))
         button(row, tr("Salva posizione"), self._save_home, primary=True).pack(side="left")
+        button(row, "⌖  " + tr("Da Windows (Wi-Fi/GPS)"), lambda: self._job("home", self._home_from_windows)).pack(
+            side="left", padx=(8, 0))
         button(row, tr("Rileva dal mio IP pubblico"), lambda: self._job("home", self._detect_home)).pack(
             side="left", padx=(8, 0))
         self.home_status = note(b, "")
@@ -1031,6 +1037,37 @@ class App(AnalysisMixin, ctk.CTk):
             self._save_home()
             self.home_status.configure(text=tr("IP pubblico {ip}", ip=ip) + f"  →  {place.name}", text_color=theme.OK)
         self._ui(apply)
+
+    def _home_from_windows(self, quiet: bool = False, center: bool = False) -> None:
+        """Posizione dal servizio di localizzazione di Windows (Wi-Fi, GPS, rete): la più precisa per un PC."""
+        if not quiet:
+            self._ui(lambda: self.home_status.configure(text=tr("richiesta della posizione a Windows…"),
+                                                        text_color=theme.TEXT_DIM))
+        try:
+            fix = pcloc.locate()
+        except pcloc.LocationError as e:
+            if quiet:
+                return self.log(tr("posizione non rilevata da Windows: {e}", e=tr(str(e))) + " · "
+                                + tr("puoi sceglierla con il clic destro sulla mappa"))
+            raise RuntimeError(tr(str(e))) from None
+        how = tr("posizione da Windows")
+        if fix.accuracy is not None:
+            how += "  (±" + (f"{fix.accuracy:.0f} m" if fix.accuracy < 1000 else f"{fix.accuracy / 1000:.1f} km") + ")"
+
+        def apply():
+            self._set_home(fix.lat, fix.lon, how)
+            if center:
+                self.map.center_home(min(self.map.max_zoom(), 10))
+        self._ui(apply)
+
+    def _locate_me(self) -> None:
+        """Pulsante ⌖ della mappa: chiede a Windows la posizione attuale e ci porta la mappa."""
+        if "home" in self._jobs:
+            return
+        if self.settings.home_lat is not None:
+            self.map.center_home(min(self.map.max_zoom(), 10))      # subito dov'eri, poi si aggiorna
+        self.log(tr("richiesta della posizione a Windows…"))
+        self._job("home", lambda: self._home_from_windows(center=True))
 
     def _home_from_map(self, lat: float, lon: float) -> None:
         """Clic destro sulla mappa > "Imposta qui la mia posizione"."""
