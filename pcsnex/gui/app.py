@@ -48,6 +48,7 @@ from . import about, frameless, manual, theme, welcome
 from .. import terms
 from .. import updates
 from .analysis import ANALYSIS_TABS, AnalysisMixin
+from .pcextra import PcMixin
 from .mapview import Link, MapView, _rate
 from .ipdetail import IpDetailWindow
 from .widgets import GLYPH_REFRESH, Card, StatCard, Table, TabBar, button, caption, confirm, rule, window_buttons
@@ -94,7 +95,7 @@ def _ip_key(ip: str) -> tuple[int, int]:
         return 9, 0
 
 
-class App(AnalysisMixin, ctk.CTk):
+class App(AnalysisMixin, PcMixin, ctk.CTk):
     def __init__(self, demo: str | None = None, port: int = DEFAULT_PORT, asn_db: str | None = None,
                  out_dir: str | None = None) -> None:
         theme.apply()
@@ -155,6 +156,7 @@ class App(AnalysisMixin, ctk.CTk):
         self._load_vector()
         self._cancel = {"db": False, "tiles": False}
         self._init_analysis(DATA_DIR, SESSIONS_DIR)
+        self._init_pc()
         self._jobs: set[str] = set()
         # velocità del traffico: totali precedenti e media mobile per punto della mappa
         self._rate_prev: dict[str, tuple[int, int]] = {}
@@ -194,6 +196,7 @@ class App(AnalysisMixin, ctk.CTk):
             if not self.is_admin:
                 self._hint(tr(ADMIN_HINT))
             self.after(300, lambda: self._run_bg(self._detect))
+            self.after(1500, self._fw_reload)
             if self.settings.home_lat is None:      # primo avvio: la posizione la chiediamo subito a Windows
                 self.after(800, lambda: self._job("home", lambda: self._home_from_windows(quiet=True)))
 
@@ -482,6 +485,7 @@ class App(AnalysisMixin, ctk.CTk):
         self.map_holder = hold
         self.pages["config"] = self._build_config(self.pages_box)
         self._build_analysis_pages()
+        self._build_pc_pages()
 
     # ---------------------------------------------------------------- ordinamento per colonna
     COLUMN_KEYS = {
@@ -542,6 +546,7 @@ class App(AnalysisMixin, ctk.CTk):
             self.list_tools.pack_forget()
             if key == "config":
                 self._config_status()
+                self._fw_reload()
             if key == "sessions":
                 self._refresh_sessions()
         else:
@@ -840,6 +845,7 @@ class App(AnalysisMixin, ctk.CTk):
         self.update_status = ctk.CTkLabel(b, text="", font=f.small, text_color=theme.TEXT_DIM, anchor="w", justify="left",
                                           wraplength=420)
         self.update_status.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        self._build_pc_config(page, note, 6)
         return page
 
     # ---------------------------------------------------------------- aggiornamenti
@@ -1214,6 +1220,9 @@ class App(AnalysisMixin, ctk.CTk):
                                         hover_color=theme.HOVER, text_color=theme.ACCENT, font=self.fonts.small,
                                         command=self._open_ip_detail)
         self.det_ip_btn.pack(side="right", padx=(0, 6))
+        ctk.CTkButton(det.head, text="⛔ " + tr("Blocca"), width=0, height=18, corner_radius=3, fg_color="transparent",
+                      border_width=1, border_color=theme.BORDER_STRONG, hover_color=theme.HOVER, text_color=theme.ERR,
+                      font=self.fonts.small, command=self._fw_block_dest).pack(side="right", padx=(0, 6))
         self._details_text = None
         self.details = ctk.CTkTextbox(det.body, font=self.fonts.mono, wrap="word")
         self.details.pack(fill="both", expand=True)
@@ -1825,6 +1834,7 @@ class App(AnalysisMixin, ctk.CTk):
         self._refresh_timeline()
         self._refresh_dns()
         self._refresh_alerts()
+        self._refresh_pc(conns)
         self._session_autosave()
 
         for key, items in split.items():

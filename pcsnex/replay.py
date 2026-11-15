@@ -33,7 +33,7 @@ class Replay:
         self.t0 = min(session.started or first, first)
         self.t1 = max(session.ended or last, last, self.t0 + 1)
         self.mon = Monitor(rdns, asn, hide_dns)
-        self.alerts = AlertEngine(trust, geo, rep, tr)
+        self.alerts = AlertEngine(trust, geo, rep, tr, app_info=self.mon.apps.get, proc_info=self.mon.procs.get)
         self.alerts.now = lambda: self.t
         self.mon.on_conn = self._on_conn
         self.t = self.t0

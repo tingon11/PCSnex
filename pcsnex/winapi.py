@@ -390,3 +390,144 @@ def pc_identity() -> dict:
     except (ImportError, OSError, ValueError):
         pass
     return d
+
+
+# ---------------------------------------------------------------------- albero dei processi, riga di comando
+def process_table() -> dict[int, tuple[str, int]]:
+    """PID -> (nome dell'eseguibile, PID del padre) per tutti i processi (Toolhelp, senza amministratore)."""
+    out: dict[int, tuple[str, int]] = {}
+    snap = _k32.CreateToolhelp32Snapshot(0x2, 0)
+    if not snap or snap == wintypes.HANDLE(-1).value:
+        return out
+    try:
+        e = _PROCESSENTRY32W()
+        e.dwSize = ctypes.sizeof(e)
+        ok = _k32.Process32FirstW(snap, ctypes.byref(e))
+        while ok:
+            out[e.th32ProcessID] = (e.szExeFile, e.th32ParentProcessID)
+            ok = _k32.Process32NextW(snap, ctypes.byref(e))
+    finally:
+        _k32.CloseHandle(snap)
+    return out
+
+
+class _UNICODE_STRING(ctypes.Structure):
+    _fields_ = [("Length", wintypes.USHORT), ("MaximumLength", wintypes.USHORT), ("Buffer", ctypes.c_void_p)]
+
+
+def process_cmdline(pid: int) -> str | None:
+    """Riga di comando del processo (NtQueryInformationProcess, classe 60: Windows 8.1+). None se non leggibile
+    (processi protetti o, senza amministratore, di altri utenti)."""
+    if pid in (0, 4):
+        return None
+    h = _k32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not h:
+        return None
+    try:
+        nt = ctypes.WinDLL("ntdll.dll")
+        nt.NtQueryInformationProcess.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.ULONG,
+                                                 ctypes.POINTER(wintypes.ULONG)]
+        need = wintypes.ULONG(0)
+        nt.NtQueryInformationProcess(h, 60, None, 0, ctypes.byref(need))
+        if not need.value:
+            return None
+        buf = ctypes.create_string_buffer(need.value)
+        if nt.NtQueryInformationProcess(h, 60, buf, need, ctypes.byref(need)) != 0:
+            return None
+        us = _UNICODE_STRING.from_buffer(buf)
+        if not us.Buffer or not us.Length:
+            return ""
+        return ctypes.wstring_at(us.Buffer, us.Length // 2)
+    except OSError:
+        return None
+    finally:
+        _k32.CloseHandle(h)
+
+
+# ---------------------------------------------------------------------- servizi (svchost)
+class _SERVICE_STATUS_PROCESS(ctypes.Structure):
+    _fields_ = [("dwServiceType", wintypes.DWORD), ("dwCurrentState", wintypes.DWORD),
+                ("dwControlsAccepted", wintypes.DWORD), ("dwWin32ExitCode", wintypes.DWORD),
+                ("dwServiceSpecificExitCode", wintypes.DWORD), ("dwCheckPoint", wintypes.DWORD),
+                ("dwWaitHint", wintypes.DWORD), ("dwProcessId", wintypes.DWORD), ("dwServiceFlags", wintypes.DWORD)]
+
+
+class _ENUM_SERVICE_STATUS_PROCESSW(ctypes.Structure):
+    _fields_ = [("lpServiceName", wintypes.LPWSTR), ("lpDisplayName", wintypes.LPWSTR),
+                ("ServiceStatusProcess", _SERVICE_STATUS_PROCESS)]
+
+
+def services_by_pid() -> dict[int, list[tuple[str, str]]]:
+    """PID -> [(nome del servizio, nome visualizzato), ...] dei servizi in esecuzione (senza amministratore)."""
+    out: dict[int, list[tuple[str, str]]] = {}
+    adv = ctypes.WinDLL("advapi32.dll")
+    adv.OpenSCManagerW.restype = wintypes.HANDLE
+    adv.OpenSCManagerW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD]
+    adv.EnumServicesStatusExW.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.DWORD, wintypes.DWORD,
+                                          ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD),
+                                          ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(wintypes.DWORD), wintypes.LPCWSTR]
+    adv.CloseServiceHandle.argtypes = [wintypes.HANDLE]
+    scm = adv.OpenSCManagerW(None, None, 0x0004)          # SC_MANAGER_ENUMERATE_SERVICE
+    if not scm:
+        return out
+    try:
+        need, count, resume = wintypes.DWORD(0), wintypes.DWORD(0), wintypes.DWORD(0)
+        adv.EnumServicesStatusExW(scm, 0, 0x30, 1, None, 0, ctypes.byref(need), ctypes.byref(count),
+                                  ctypes.byref(resume), None)      # SERVICE_WIN32, SERVICE_ACTIVE
+        buf = ctypes.create_string_buffer(need.value + 4096)
+        resume = wintypes.DWORD(0)
+        if not adv.EnumServicesStatusExW(scm, 0, 0x30, 1, buf, len(buf), ctypes.byref(need), ctypes.byref(count),
+                                         ctypes.byref(resume), None):
+            return out
+        arr = ctypes.cast(buf, ctypes.POINTER(_ENUM_SERVICE_STATUS_PROCESSW))
+        for i in range(count.value):
+            e = arr[i]
+            pid = e.ServiceStatusProcess.dwProcessId
+            if pid:
+                out.setdefault(pid, []).append((e.lpServiceName or "", e.lpDisplayName or e.lpServiceName or ""))
+    finally:
+        adv.CloseServiceHandle(scm)
+    return out
+
+
+# ---------------------------------------------------------------------- socket in ascolto
+def _raw_udp(af: int) -> bytes:
+    size = wintypes.DWORD(0)
+    fn = _iphlp.GetExtendedUdpTable
+    fn.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD), wintypes.BOOL, wintypes.ULONG, ctypes.c_int,
+                   wintypes.ULONG]
+    fn(None, ctypes.byref(size), False, af, 1, 0)                  # UDP_TABLE_OWNER_PID
+    for _ in range(5):
+        buf = ctypes.create_string_buffer(size.value + 4096)
+        size = wintypes.DWORD(len(buf))
+        rc = fn(buf, ctypes.byref(size), False, af, 1, 0)
+        if rc == 0:
+            return buf.raw[:size.value]
+        if rc != 122:
+            return b""
+    return b""
+
+
+def udp_table() -> list[tuple]:
+    """[(ipver, ip_locale, porta_locale, pid), ...]: socket UDP aperti (in ascolto o usati per inviare)."""
+    out = []
+    raw = _raw_udp(AF_INET)
+    if len(raw) >= 4:
+        n = struct.unpack_from("<I", raw, 0)[0]
+        for i in range(n):
+            off = 4 + i * 12
+            if off + 12 > len(raw):
+                break
+            la, lp, pid = struct.unpack_from("<III", raw, off)
+            out.append((4, socket.inet_ntoa(struct.pack("<I", la)), _port(lp), pid))
+    raw = _raw_udp(AF_INET6)
+    if len(raw) >= 4:
+        n = struct.unpack_from("<I", raw, 0)[0]
+        for i in range(n):
+            off = 4 + i * 28
+            if off + 28 > len(raw):
+                break
+            la = raw[off:off + 16]
+            _scope, lp, pid = struct.unpack_from("<III", raw, off + 16)
+            out.append((6, socket.inet_ntop(socket.AF_INET6, la), _port(lp), pid))
+    return out

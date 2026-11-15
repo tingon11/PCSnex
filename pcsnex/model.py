@@ -30,6 +30,7 @@ class Connection:
     error: str | None = None
     asn: str | None = None
     org: str | None = None
+    direction: str = "out"            # "in": connessione arrivata da fuori a un programma in ascolto
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -51,7 +52,7 @@ class Group:
 
 
 GROUP_MODES = ("dest+app", "dest", "app")
-RECORDED = ("conn", "update", "close", "bytes", "dns", "app")   # eventi salvati per il replay
+RECORDED = ("conn", "update", "close", "bytes", "dns", "app", "proc")   # eventi salvati per il replay
 SORT_MODES = ("ultima vista", "n. connessioni", "prima vista", "destinazione", "traffico")
 
 
@@ -69,7 +70,8 @@ class Monitor:
         self.vpn_on: bool | None = None
         self._log = open(log_path, "a", encoding="utf-8") if log_path else None
         self.dns: list[dict] = []                 # query DNS con risposta (evento "dns" dell'agent)
-        self.apps: dict[str, dict] = {}           # pacchetto -> nome, versione, icona (base64), permessi
+        self.apps: dict[str, dict] = {}           # programma -> nome, versione, icona (base64), firma, servizi
+        self.procs: dict[int, dict] = {}          # PID -> processo padre, riga di comando (evento "proc")
         self.dns_servers: set[str] = set()
         # callback (fuori dal lock) per gli alert: (connessione, prima_volta)
         self.on_conn = None
@@ -106,7 +108,7 @@ class Monitor:
                     app=ev.get("app") or "unknown", uid=ev.get("uid", -1), proto=ev.get("proto", "?"),
                     ipver=ev.get("ipver", 4), src_ip=ev.get("src_ip", ""), src_port=ev.get("src_port", 0),
                     dst_ip=ev.get("dst_ip", ""), dst_port=ev.get("dst_port", 0),
-                    host=ev.get("host"), host_src=ev.get("host_src"),
+                    host=ev.get("host"), host_src=ev.get("host_src"), direction=ev.get("dir") or "out",
                 )
                 a = self.asn.lookup(c.dst_ip)
                 if a:
@@ -132,6 +134,13 @@ class Monitor:
                     self.apps[pkg] = {k: v for k, v in ev.items() if k not in ("ev", "seq", "_inst")}
                     if self.on_app:
                         self._pending.append((pkg, None))
+            elif kind == "proc":
+                pid = ev.get("pid")
+                if isinstance(pid, int):
+                    self.procs[pid] = {k: v for k, v in ev.items() if k not in ("ev", "seq", "_inst")}
+                    if len(self.procs) > 5000:
+                        for k in list(self.procs)[:1000]:
+                            del self.procs[k]
             elif kind == "close":
                 c = self.conns.get(f"{inst}:{ev.get('id')}")
                 if c:
@@ -191,6 +200,7 @@ class Monitor:
             self.conns.clear()
             self.dns.clear()
             self.apps.clear()
+            self.procs.clear()
             self.dns_servers.clear()
             self._prev_totals.clear()
             self.events = 0

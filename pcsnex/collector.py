@@ -15,6 +15,7 @@ Gli eventi passano da on_event esattamente come quelli dello stream del telefono
 from __future__ import annotations
 
 import base64
+import queue
 import ipaddress
 import os
 import socket
@@ -24,11 +25,14 @@ import uuid
 from typing import Callable
 
 from . import winapi
+from .filecheck import SignatureWorker
 from .i18n import tr
 
 POLL = 1.0                 # secondi fra due letture della tabella TCP
 DNS_POLL = 2.0             # secondi fra due letture della cache DNS
 UDP_IDLE = 60.0            # un flusso UDP senza traffico per tanto si considera chiuso
+LISTEN_POLL = 5.0          # secondi fra due letture delle porte in ascolto (scheda Porte)
+EPHEMERAL = 49152          # da qui in su le porte UDP sono quasi sempre di client: non "in ascolto"
 DNS_APP = "Windows DNS"    # "app" delle query DNS: le risolve il servizio Dnscache per tutti i processi
 
 
@@ -88,6 +92,16 @@ class LocalCollector(threading.Thread):
         self._local_ips: set[str] = {"0.0.0.0", "::"}
         self._dns_server = ""
         self._dns_recent: dict[tuple, float] = {}
+        self._app_info: dict[str, dict] = {}       # app -> ultimo evento "app" (per ri-mandarlo con la firma)
+        self._sig_q: queue.Queue = queue.Queue()    # esiti delle firme dal thread che le controlla
+        self._sig = SignatureWorker(lambda path, r: self._sig_q.put((path, r)))
+        self._services: dict[int, list] = {}
+        self._services_t = 0.0
+        self._ptable: dict[int, tuple] = {}
+        self._ptable_t = 0.0
+        self._listen_tcp: set[tuple] = set()        # (porta, pid) dei socket TCP in ascolto
+        self.listeners: list[dict] = []             # scheda Porte: socket in ascolto con il loro programma
+        self._listen_t = 0.0
 
     # ------------------------------------------------------------------ ciclo
     def stop(self):
@@ -114,6 +128,7 @@ class LocalCollector(threading.Thread):
         elif self.use_etw:
             self.on_status(tr("senza diritti di amministratore: connessioni TCP e DNS sì, traffico per connessione e UDP no"))
         self.vpn_on = bool(self.etw)
+        self._sig.start()
         self.connected = True
         self._emit({"ev": "hello", "agent": "pcsnex-local", "instance": self.instance, "vpn": self.vpn_on})
         self.on_status(tr("monitor locale attivo"), "ok")
@@ -126,6 +141,10 @@ class LocalCollector(threading.Thread):
                     last_dns = t0
                     self._poll_dns()
                 self._poll_tcp()
+                self._sig_results()
+                if t0 - self._listen_t >= LISTEN_POLL:
+                    self._listen_t = t0
+                    self._poll_listeners()
                 if self.etw:
                     self._poll_etw()
                 self._expire_udp()
@@ -166,22 +185,54 @@ class LocalCollector(threading.Thread):
         if cached and cached[0] == start:
             return cached[1]
         path = winapi.process_path(pid)
+        ptab = self._proc_table()
         if path:
             app = os.path.basename(path).lower()
         else:                      # servizio o processo di un altro utente: almeno il nome dell'eseguibile
-            app = (winapi.process_names().get(pid) or f"pid {pid}").lower()
+            app = ((ptab.get(pid) or ("",))[0] or f"pid {pid}").lower()
+        services = None
+        if app == "svchost.exe":
+            # svchost ospita i servizi di Windows: l'"app" diventa il servizio (Windows Update, Client DNS...)
+            services = self._services_of(pid)
+            if services:
+                app = "svchost.exe:" + services[0][0] + (f"+{len(services) - 1}" if len(services) > 1 else "")
+                path = path or os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "System32", "svchost.exe")
         self._apps[pid] = (start, app)
         if path and app not in self._reported_apps:
             self._reported_apps.add(app)
-            self._report_app(app, path, pid)
+            self._report_app(app, path, pid, services)
+        self._report_proc(pid, app, ptab)
         return app
 
-    def _report_app(self, app: str, path: str, pid: int):
+    def _proc_table(self) -> dict:
+        if time.time() - self._ptable_t > 2:
+            self._ptable, self._ptable_t = winapi.process_table(), time.time()
+        return self._ptable
+
+    def _services_of(self, pid: int) -> list:
+        if pid not in self._services or time.time() - self._services_t > 30:
+            self._services, self._services_t = winapi.services_by_pid(), time.time()
+        return self._services.get(pid) or []
+
+    def _report_proc(self, pid: int, app: str, ptab: dict):
+        """Evento "proc": chi ha avviato il processo e con quale riga di comando (per gli alert sugli abusi)."""
+        name, ppid = ptab.get(pid, ("", 0))
+        pname = (ptab.get(ppid) or ("",))[0] if ppid else ""
+        ppath = winapi.process_path(ppid) if ppid else None
+        self._emit({"ev": "proc", "pid": pid, "app": app, "exe": name, "ppid": ppid, "parent": pname.lower(),
+                    "parent_path": ppath or "", "cmdline": (winapi.process_cmdline(pid) or "")[:2000], "ts": int(time.time())})
+
+    def _report_app(self, app: str, path: str, pid: int, services: list | None = None):
         vi = winapi.version_info(path)
-        ev = {"ev": "app", "pkg": app, "uid": pid, "label": vi.get("description") or vi.get("product") or app,
+        label = vi.get("description") or vi.get("product") or app
+        if services:
+            label = services[0][1] + (f" (+{len(services) - 1})" if len(services) > 1 else "")
+        ev = {"ev": "app", "pkg": app, "uid": pid, "label": label,
               "version": vi.get("version", ""), "company": vi.get("company", ""), "product": vi.get("product", ""),
               "path": path, "system": path.lower().startswith(os.environ.get("WINDIR", r"C:\Windows").lower()),
               "perms": []}
+        if services:
+            ev["services"] = [{"name": n, "display": d} for n, d in services]
         try:
             st = os.stat(path)
             ev["installed"], ev["updated"] = int(st.st_ctime), int(st.st_mtime)
@@ -190,10 +241,25 @@ class LocalCollector(threading.Thread):
         png = winapi.exe_icon_png(path)
         if png:
             ev["icon"] = base64.b64encode(png).decode()
+        self._app_info[app] = dict(ev)
         self._emit(ev)
+        self._sig.submit(path)
+
+    def _sig_results(self):
+        """Firme digitali controllate nel frattempo: si ri-manda la scheda delle app con l'esito."""
+        while True:
+            try:
+                path, r = self._sig_q.get_nowait()
+            except queue.Empty:
+                return
+            for app, info in self._app_info.items():
+                if info.get("path") == path:
+                    info["sig"] = r
+                    self._emit(dict(info))
 
     def _open(self, table: dict, key: tuple, pid: int, proto: str, ts: float | None = None) -> _Flow:
         ver, lip, lport, rip, rport = key
+        inbound = proto == "TCP" and (lport, pid) in self._listen_tcp
         self._next_id += 1
         app = self._app_of(pid)
         f = table[key] = _Flow(self._next_id, key, pid, app, proto)
@@ -202,7 +268,7 @@ class LocalCollector(threading.Thread):
         now = ts or time.time()
         self._emit({"ev": "conn", "id": f.id, "ts": int(now), "ts_ms": int(now * 1000), "app": app, "uid": pid,
                     "proto": proto, "ipver": ver, "src_ip": lip, "src_port": lport, "dst_ip": rip, "dst_port": rport,
-                    "host": host, "host_src": "dns" if host else None})
+                    "host": host, "host_src": "dns" if host else None, "dir": "in" if inbound else "out"})
         return f
 
     def _close(self, f: _Flow):
@@ -213,7 +279,9 @@ class LocalCollector(threading.Thread):
     # ------------------------------------------------------------------ TCP (tabella di Windows)
     def _poll_tcp(self):
         seen = set()
-        for ver, lip, lport, rip, rport, state, pid in winapi.tcp_table():
+        rows = winapi.tcp_table()
+        self._listen_tcp = {(r[2], r[6]) for r in rows if r[5] == 2}
+        for ver, lip, lport, rip, rport, state, pid in rows:
             lip, rip = _norm(lip), _norm(rip)
             self._local_ips.add(lip)
             if state not in winapi.ACTIVE_STATES or _skip_remote(rip) or pid == 0:
@@ -237,6 +305,19 @@ class LocalCollector(threading.Thread):
         for pid in [p for p in self._apps if p not in alive]:
             if len(self._apps) > 2000:
                 self._apps.pop(pid, None)
+
+    # ------------------------------------------------------------------ porte in ascolto
+    def _poll_listeners(self):
+        out = []
+        for ver, lip, lport, _rip, _rport, state, pid in winapi.tcp_table():
+            if state == 2:
+                out.append({"proto": "TCP", "ip": _norm(lip), "port": lport, "pid": pid,
+                            "app": self._app_of(pid) if pid else "System"})
+        for ver, lip, lport, pid in winapi.udp_table():
+            if lport < EPHEMERAL:
+                out.append({"proto": "UDP", "ip": _norm(lip), "port": lport, "pid": pid,
+                            "app": self._app_of(pid) if pid else "System"})
+        self.listeners = out
 
     # ------------------------------------------------------------------ ETW: byte e UDP
     def _poll_etw(self):

@@ -29,7 +29,7 @@ from .timeline import TimelineView
 from .widgets import Card, Table, button, caption, confirm
 
 ANALYSIS_TABS = (("graph", "Grafo"), ("timeline", "Timeline"), ("dns", "DNS"), ("alerts", "Alert"),
-                 ("sessions", "Sessioni"))
+                 ("ports", "Porte"), ("sessions", "Sessioni"))
 DANGEROUS = ("CAMERA", "RECORD_AUDIO", "ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION", "ACCESS_BACKGROUND_LOCATION",
              "READ_CONTACTS", "WRITE_CONTACTS", "READ_SMS", "SEND_SMS", "RECEIVE_SMS", "READ_CALL_LOG", "READ_PHONE_STATE",
              "READ_PHONE_NUMBERS", "CALL_PHONE", "BODY_SENSORS", "READ_CALENDAR", "READ_EXTERNAL_STORAGE",
@@ -37,7 +37,9 @@ DANGEROUS = ("CAMERA", "RECORD_AUDIO", "ACCESS_FINE_LOCATION", "ACCESS_COARSE_LO
              "NEARBY_WIFI_DEVICES", "SYSTEM_ALERT_WINDOW", "BIND_ACCESSIBILITY_SERVICE", "PACKAGE_USAGE_STATS",
              "QUERY_ALL_PACKAGES", "REQUEST_INSTALL_PACKAGES")
 ALERT_KIND_NAMES = {"new_untrusted": "nuova destinazione", "new_country": "nuovo paese", "odd_port": "porta insolita",
-                    "reputation": "reputazione", "doh": "DNS cifrato", "anon": "Tor / VPN"}
+                    "reputation": "reputazione", "doh": "DNS cifrato", "anon": "Tor / VPN",
+                    "unsigned": "senza firma", "badsig": "firma non valida", "lolbin": "programma di sistema",
+                    "inbound": "in entrata", "beacon": "connessione periodica"}
 LEVEL_COLOR = {"info": theme.TEXT_SOFT, "warn": theme.WARN, "err": theme.ERR}
 
 
@@ -535,6 +537,8 @@ class AnalysisMixin:
 
     def _on_app_info(self, pkg: str) -> None:
         self._ui(self._apps_relabel)
+        if (self.mon.apps.get(pkg) or {}).get("sig"):
+            self._recheck_program(pkg)
 
     def _apps_relabel(self) -> None:
         """Le caselle dell'elenco app mostrano il nome leggibile appena arriva dall'agent."""
@@ -643,11 +647,22 @@ class AnalysisMixin:
             if val:
                 perms.insert("end", f"{label}\n", ("off",))
                 perms.insert("end", f"{val}\n\n", ("danger",) if label == tr("percorso") and not info.get("system") else ())
+        perms.tag_config("err", foreground=theme.ERR)
+        last = ""
+        for label, val, style in self._pc_profile_lines(pkg, info, rows):
+            if label and label != last:
+                perms.insert("end", f"{label}\n", ("off",))
+            last = label or last
+            perms.insert("end", f"{val}\n",("danger",) if style == "warn" else (style,) if style else ())
         perms.configure(state="disabled")
+        status = ctk.CTkLabel(box, text="", font=f.small, text_color=theme.TEXT_DIM, anchor="w", justify="left",
+                              wraplength=660)
+        status.pack(fill="x", padx=18, pady=(0, 4))
         foot = ctk.CTkFrame(box, fg_color="transparent")
         foot.pack(fill="x", padx=18, pady=(0, 14))
         if info.get("path"):
             button(foot, tr("Apri cartella"), lambda: self._open_dir(os.path.dirname(info["path"]))).pack(side="left")
+        self._pc_profile_buttons(foot, pkg, info, status)
         button(foot, tr("Chiudi"), win.destroy, primary=True).pack(side="right")
         win.bind("<Escape>", lambda _e: win.destroy())
         win.after(50, lambda: (win.lift(), win.focus_force()) if win.winfo_exists() else None)
