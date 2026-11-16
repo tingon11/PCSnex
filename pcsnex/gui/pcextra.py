@@ -34,6 +34,7 @@ class PcMixin:
         self._beacon_t = 0.0
         self._fw_rules: list[dict] = []
         self._ports_sig = None
+        self._sel_app: str | None = None      # app scelta nel grafo o nel profilo (per il traceroute)
 
     # ================================================================ scheda Porte
     def _build_pc_pages(self) -> None:
@@ -177,6 +178,7 @@ class PcMixin:
         if not path:
             return
         button(foot, "VirusTotal", lambda: self._vt_check(path, status)).pack(side="left", padx=(8, 0))
+        button(foot, "⤳ Traceroute", lambda: self._trace_app(pkg)).pack(side="left", padx=(8, 0))
         name = self._fw_name_for_app(pkg, info)
         blocked = any(r["name"] == name for r in self._fw_rules)
         btn = button(foot, "", lambda: None, danger=not blocked)
@@ -340,3 +342,106 @@ class PcMixin:
             return self.log(tr("seleziona una regola"))
         name = self.fw_table.tree.item(sel[0], "values")[0]
         self._fw_unblock(name)
+
+    # ================================================================ traceroute
+    TRACE_MAX = 12            # destinazioni tracciate per un'app (le più usate)
+
+    def _trace_selected(self) -> None:
+        """Pulsante ⤳ Traceroute: l'app selezionata (grafo, profilo) oppure la destinazione selezionata."""
+        app = getattr(self, "_sel_app", None)
+        if app:
+            return self._trace_app(app)
+        dest, g = self._find_detail_dest()
+        if not dest or not g:
+            return self.log(tr("seleziona un'app (nodo del grafo o profilo) o una destinazione, poi premi Traceroute"), "err")
+        ips = [ip for ip in sorted(g.ips) if not is_private(ip)][:4]
+        self._trace_start(dest, [(dest, ip) for ip in ips])
+
+    def _trace_app(self, pkg: str) -> None:
+        by_ip: dict[str, list] = {}
+        for c in self.mon.snapshot():
+            if c.app == pkg and c.dst_port != 53 and not is_private(c.dst_ip):
+                v = by_ip.setdefault(c.dst_ip, [self.mon.dest_label(c), 0])
+                v[1] += c.bytes_in + c.bytes_out + 1
+        targets = [(d, ip) for ip, (d, _w) in sorted(by_ip.items(), key=lambda kv: -kv[1][1])][:self.TRACE_MAX]
+        self._trace_start(self.mon.app_label(pkg), targets)
+
+    def _trace_start(self, title: str, targets: list[tuple[str, str]]) -> None:
+        from .. import trace
+        if not targets:
+            return self.log(tr("nessuna destinazione pubblica da tracciare"), "err")
+        if getattr(self, "_trace_busy", False):
+            return self.log(tr("traceroute già in corso…"))
+        self._trace_busy = True
+        self._trace_title = title
+        self._traces: list[dict] = []
+        n = len(targets)
+        self.map.set_traces([], tr("Traceroute {t}: 0/{n}…", t=title, n=n))
+        if self.tab != "map" and not self._floating.get("map"):
+            self._show_tab("map")
+        self.log(tr("traceroute verso {n} destinazioni di {t}…", n=n, t=title))
+        lock = threading.Lock()
+        pending = list(targets)
+
+        def enrich(h) -> dict:
+            d = {"ttl": h.ttl, "ip": h.ip, "rtt": h.rtt, "final": h.final, "lat": None, "lon": None}
+            if h.ip and not is_private(h.ip):
+                p = self.geo.lookup(h.ip)
+                if p:
+                    d.update(lat=p.lat, lon=p.lon, place=p.name)
+                a = self.mon.asn.lookup(h.ip)
+                if a:
+                    d["asn"], d["org"] = a
+                d["name"] = self.rdns.get(h.ip) or ""
+            return d
+
+        def worker():
+            while True:
+                with lock:
+                    if not pending:
+                        return
+                    dest, ip = pending.pop(0)
+                try:
+                    hops = [enrich(h) for h in trace.traceroute(ip)]
+                except Exception as e:  # noqa: BLE001
+                    self.log(f"traceroute {ip}: {e}", "err")
+                    hops = []
+                with lock:
+                    self._traces.append({"title": dest, "ip": ip, "hops": hops})
+                    done = len(self._traces)
+                self._ui(self._trace_show, done, n)
+
+        threads = [threading.Thread(target=worker, daemon=True) for _ in range(min(3, n))]
+        for t in threads:
+            t.start()
+
+        def wait():
+            for t in threads:
+                t.join()
+            self._trace_busy = False
+            self.log(tr("traceroute finito: {n} destinazioni", n=n), "ok")
+        threading.Thread(target=wait, daemon=True).start()
+
+    def _trace_show(self, done: int, n: int) -> None:
+        title = self._trace_title
+        bar = tr("Traceroute {t}: {d}/{n}…", t=title, d=done, n=n) if done < n else tr("Traceroute {t}", t=title)
+        self.map.set_traces(list(self._traces), bar)
+        lines = [f"TRACEROUTE · {title}", tr("{d} di {n} destinazioni · * = router che non risponde", d=done, n=n), ""]
+        for t in self._traces:
+            reached = any(h["final"] for h in t["hops"])
+            lines.append(f"{t['title']}  ({t['ip']})" + ("" if reached else "  · " + tr("non raggiunta")))
+            for h in t["hops"]:
+                if not h["ip"]:
+                    lines.append(f"  {h['ttl']:>2}  *")
+                    continue
+                where = tr("rete locale / operatore") if is_private(h["ip"]) else (h.get("place") or "")
+                org = f"{h.get('asn', '')} {h.get('org', '')}".strip()
+                lines.append(f"  {h['ttl']:>2}  {h['ip']:<15} {str(h['rtt']) + ' ms' if h['rtt'] is not None else '':>7}  "
+                             f"{org[:28]}" + (f" · {where}" if where else "") + (f" · {h['name']}" if h.get("name") else ""))
+            lines.append("")
+        self._details_dest = None
+        self._set_details("\n".join(lines))
+
+    def _trace_clear(self) -> None:
+        self._traces = []
+        self.map.set_traces([], "")

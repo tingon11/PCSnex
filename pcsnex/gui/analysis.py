@@ -484,6 +484,7 @@ class AnalysisMixin:
 
     def _on_graph_select(self, node: Node | None) -> None:
         self._graph_sel = node.id if node else None
+        self._sel_app = node.info.get("pkg") if node and node.kind == "app" else None
         if not node:
             return
         if node.kind == "dest":
@@ -571,6 +572,7 @@ class AnalysisMixin:
         """Scheda dell'app (finestra): icona, nome, versione, permessi, destinazioni."""
         if not pkg:
             return
+        self._sel_app = pkg
         info = self.mon.apps.get(pkg) or {}
         f = self.fonts
         win = ctk.CTkToplevel(self)

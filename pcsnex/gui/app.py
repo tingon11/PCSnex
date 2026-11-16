@@ -469,6 +469,7 @@ class App(AnalysisMixin, PcMixin, ctk.CTk):
         self.map.on_detach = lambda: self._toggle_float("map")
         self.map.on_home = self._home_from_map
         self.map.on_locate = self._locate_me
+        self.map.on_trace_close = self._trace_clear
         self.map.heat = self.settings.map_heat
         self.map.heat_btn.configure(text_color=theme.ACCENT if self.map.heat else theme.TEXT_FAINT)
         self.map.on_heat = self._set_map_heat
@@ -1220,7 +1221,10 @@ class App(AnalysisMixin, PcMixin, ctk.CTk):
                                         hover_color=theme.HOVER, text_color=theme.ACCENT, font=self.fonts.small,
                                         command=self._open_ip_detail)
         self.det_ip_btn.pack(side="right", padx=(0, 6))
-        ctk.CTkButton(det.head, text="⛔ " + tr("Blocca"), width=0, height=18, corner_radius=3, fg_color="transparent",
+        ctk.CTkButton(det.head, text="⤳ Trace", width=0, height=18, corner_radius=3, fg_color="transparent",
+                      border_width=1, border_color=theme.BORDER_STRONG, hover_color=theme.HOVER, text_color="#f5b942",
+                      font=self.fonts.small, command=self._trace_selected).pack(side="right", padx=(0, 6))
+        ctk.CTkButton(det.head, text="⛔", width=0, height=18, corner_radius=3, fg_color="transparent",
                       border_width=1, border_color=theme.BORDER_STRONG, hover_color=theme.HOVER, text_color=theme.ERR,
                       font=self.fonts.small, command=self._fw_block_dest).pack(side="right", padx=(0, 6))
         self._details_text = None
@@ -2212,6 +2216,7 @@ class App(AnalysisMixin, PcMixin, ctk.CTk):
 
     def _on_map_select(self, link: Link | None) -> None:
         self._map_sel = link.key if link else None
+        self._sel_app = None
         if link:                             # la linea cliccata vince sulla riga selezionata in tabella
             self._restoring = True
             for lst in self.lists.values():
@@ -2283,6 +2288,7 @@ class App(AnalysisMixin, PcMixin, ctk.CTk):
     def _on_select(self, key: str) -> None:
         if getattr(self, "_restoring", False) or not self.lists[key]["tree"].selection():
             return
+        self._sel_app = None
         self._map_sel = None                 # la riga scelta in tabella vince sulla linea della mappa
         self.map.selected = None
         other = self.lists["trusted" if key == "untrusted" else "untrusted"]["tree"]

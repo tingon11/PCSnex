@@ -55,7 +55,8 @@ CLUSTER_PX = 18              # città più vicine di così (a schermo) diventano
 SPREAD_Z = 4                 # da questo zoom gli IP di uno stesso punto si aprono in punti distinti
 BORN_SEC = 1.3               # durata del lampo di una connessione nuova
 ZOOM_FRAMES = 7              # fotogrammi dello zoom progressivo
-OVERLAY_TAGS = ("link", "pt", "phone", "pp", "tip", "label", "fx")
+OVERLAY_TAGS = ("link", "pt", "phone", "pp", "tip", "label", "fx", "trace")
+TRACE_COLOR = "#f5b942"      # catena del traceroute
 HEAT_ALPHA = (0, 40, 58, 76, 96, 120)    # opacità degli stati per livello di traffico (0 = niente)
 
 
@@ -280,6 +281,8 @@ class MapView(ctk.CTkFrame):
         self._wheel_at = (0, 0)
         self._wheel_job = None
         self.on_locate: Callable[[], None] | None = None   # pulsante "trova la mia posizione"
+        self.traces: list[dict] = []              # traceroute: [{"title", "ip", "hops": [{lat, lon, ttl, ip, ...}]}]
+        self.on_trace_close: Callable[[], None] | None = None
 
         c = self.canvas
         c.bind("<Configure>", lambda e: self.redraw())
@@ -340,6 +343,10 @@ class MapView(ctk.CTkFrame):
 
         self.note = ctk.CTkLabel(self, text="", font=f.small, text_color=theme.WARN, fg_color=theme.PANEL,
                                  corner_radius=4, justify="left", anchor="w")
+        self.trace_bar = ctk.CTkButton(self, text="", height=26, corner_radius=4, fg_color=theme.PANEL,
+                                       hover_color=theme.HOVER, border_width=1, border_color=TRACE_COLOR,
+                                       text_color=TRACE_COLOR, font=f.small,
+                                       command=lambda: self.on_trace_close and self.on_trace_close())
         self.attrib = ctk.CTkLabel(self, text="", font=f.tiny, text_color=theme.TEXT_DIM, fg_color=SEA)
         self.attrib.place(relx=1.0, rely=1.0, x=-8, y=-4, anchor="se")
 
@@ -398,6 +405,50 @@ class MapView(ctk.CTkFrame):
                 self.redraw()                      # cambia la colorazione degli stati: anche lo sfondo
             else:
                 self._draw_overlay()
+
+    def set_traces(self, traces: list[dict], title: str = "") -> None:
+        """Catene del traceroute da disegnare (vuoto = toglie). Il pulsante in alto le chiude."""
+        self.traces = traces
+        if traces or title:
+            self.trace_bar.configure(text="⤳  " + title + "    ✕")
+            self.trace_bar.place(relx=0.5, y=12, anchor="n")
+        else:
+            self.trace_bar.place_forget()
+        if self.active and not self._zoom and not self._drag:
+            self._draw_overlay()
+
+    def _draw_traces(self, screen, home_xy) -> None:
+        """Ogni traceroute: dal PC attraverso i router con una posizione, fino alla destinazione."""
+        c = self.canvas
+        fnt = (theme.mono_font(), 8)
+        for t in self.traces:
+            pts, labels = [], []
+            if home_xy:
+                pts.append(home_xy)
+                labels.append(None)
+            for h in t["hops"]:
+                if h.get("lat") is None:
+                    continue
+                x, y = screen(h["lat"], h["lon"])
+                if pts and abs(pts[-1][0] - x) < 2 and abs(pts[-1][1] - y) < 2:
+                    if labels[-1] is not None:
+                        labels[-1][1].append(h["ttl"])
+                    continue
+                pts.append((x, y))
+                labels.append((h, [h["ttl"]]))
+            if len(pts) >= 2:
+                c.create_line(*[v for p in pts for v in p], fill=TRACE_COLOR, width=1.6, dash=(5, 3),
+                              capstyle="round", tags=("trace",))
+            for (x, y), lab in zip(pts, labels):
+                if lab is None:
+                    continue
+                h, ttls = lab
+                r = 5 if h.get("final") else 3.5
+                c.create_oval(x - r, y - r, x + r, y + r, fill=SEA if not h.get("final") else TRACE_COLOR,
+                              outline=TRACE_COLOR, width=1.5, tags=("trace",))
+                nums = ",".join(map(str, ttls[:4])) + ("…" if len(ttls) > 4 else "")
+                text = nums if self.z < 5 else f"{nums} {h.get('org') or h.get('ip') or ''}"[:42]
+                c.create_text(x + r + 3, y - r - 2, text=text, anchor="sw", fill=TRACE_COLOR, font=fnt, tags=("trace",))
 
     def toggle_heat(self) -> None:
         self.heat = not self.heat
@@ -767,7 +818,7 @@ class MapView(ctk.CTkFrame):
         for tag in OVERLAY_TAGS:
             c.delete(tag)
         self._paths, self._fx, self._rings = [], [], []
-        if not self.links and self.home is None:
+        if not self.links and self.home is None and not self.traces:
             return
         ox, oy = self._offset()
         W = self.world
@@ -913,6 +964,8 @@ class MapView(ctk.CTkFrame):
             elif self.z >= 4 and not sel:
                 c.create_text(x + r + 4, y, text=cl["place"] + (f"  +{len(cl['cities']) - 1}" if many else ""),
                               anchor="w", fill=theme.TEXT_SOFT, font=(theme.mono_font(), 9), tags=("label",))
+        if self.traces:
+            self._draw_traces(screen, (hx, hy) if home else None)
         if home:
             sonar = c.create_oval(hx - 16, hy - 16, hx + 16, hy + 16, outline=_mix(theme.ACCENT, bg, 0.5),
                                   width=1, tags=("phone",))
