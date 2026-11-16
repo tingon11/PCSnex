@@ -558,21 +558,24 @@ class MapView(ctk.CTkFrame):
             anchors += [(h["ttl"], h["lat"], h["lon"]) for h in mids if h.get("lat") is not None]
             anchors.append((last_ttl, end[0], end[1]))
             anchors.sort(key=lambda a: a[0])
-            seg = 24
-            poly: list = []
+            # great_circle sceglie da sé quanti punti usare (meno per gli archi corti, 2 per punti coincidenti):
+            # per ogni ancora si annota l'indice esatto in cui la spezzata ci passa, così ogni curva della
+            # linea ha il suo numero di hop (prima si contava 24 punti per tratto e i numeri finivano altrove)
+            poly: list = [(anchors[0][1], anchors[0][2])]
+            at = [0]
             for a, b in zip(anchors, anchors[1:]):
-                pts = great_circle(a[1], a[2], b[1], b[2], seg)
-                poly += pts if not poly else pts[1:]
+                poly += great_circle(a[1], a[2], b[1], b[2], 24)[1:]
+                at.append(len(poly) - 1)
             steps = []
             for h in mids:
                 i = next((k for k, a in enumerate(anchors) if a[0] == h["ttl"]), None)
-                if i is None:              # senza posizione: fra l'ancora prima e quella dopo
+                if i is None:              # senza posizione: fra l'ancora prima e quella dopo, sulla linea
                     i0 = max(k for k, a in enumerate(anchors) if a[0] < h["ttl"])
                     i1 = min((k for k, a in enumerate(anchors) if a[0] > h["ttl"]), default=i0)
                     span = anchors[i1][0] - anchors[i0][0] or 1
-                    pos = i0 * seg + (i1 - i0) * seg * (h["ttl"] - anchors[i0][0]) / span
+                    pos = at[i0] + (at[i1] - at[i0]) * (h["ttl"] - anchors[i0][0]) / span
                 else:
-                    pos = i * seg
+                    pos = at[i]
                 steps.append((h, min(len(poly) - 1, round(pos))))
             steps.append((fin or {"ttl": last_ttl, "ip": t["ip"]}, len(poly) - 1))
             seq.append({"title": t["title"], "ip": t["ip"], "reached": bool(fin and fin.get("final")),
@@ -636,10 +639,18 @@ class MapView(ctk.CTkFrame):
                 c.create_line(*flat, fill=_mix(TRACE_COLOR, SEA, 0.65), width=8, capstyle="round", tags=("trace",))
                 c.create_line(*flat, fill=TRACE_COLOR, width=3, capstyle="round", tags=("trace",))
         last = len(cur["steps"]) - 1
+        placed: list[tuple[float, float]] = []
         for k, (h, idx) in enumerate(steps):
-            x, y = screen(*cur["poly"][idx])
+            px, py = screen(*cur["poly"][idx])
             end = k == last
             r = 9 if end else 7
+            # hop nello stesso punto (stessa città, stesso router): i cerchi si affiancano, ogni numero resta visibile
+            x, y = px, py
+            n_near = sum(1 for qx, qy in placed if abs(qx - px) < 2 * r and abs(qy - py) < 2 * r)
+            if n_near:
+                x += n_near * (2 * r + 2)
+                c.create_line(px, py, x, y, fill=TRACE_COLOR, width=1, tags=("trace",))
+            placed.append((px, py))
             c.create_oval(x - r, y - r, x + r, y + r, fill=TRACE_COLOR, outline=SEA, width=1.5, tags=("trace",))
             c.create_text(x, y, text=str(h.get("ttl", "")), fill="#04161c", font=fnt, tags=("trace",))
             if not end and (k == len(steps) - 1 or self.z >= 6):
