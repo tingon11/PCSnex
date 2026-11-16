@@ -580,8 +580,15 @@ class PcMixin:
     def _trace_graph(self, nodes: dict, edges: dict, Node, Edge) -> None:
         """I router di ogni traccia vanno sulla linea che c'è già: organizzazione -> router 1 -> ... -> destinazione
         (la destinazione resta il suo nodo, niente doppioni). I router comuni a più tracce sono un nodo solo."""
+        # la destinazione si ritrova per IP: il suo nome può cambiare dopo il trace (arriva il reverse DNS o il
+        # nome dalla cache DNS), e cercandola per nome le catene dei trace precedenti sparivano dal grafo
+        by_ip: dict[str, str] = {}
+        for nid, n in nodes.items():
+            if n.kind == "dest":
+                for ip in n.info.get("ips") or ():
+                    by_ip.setdefault(ip, nid)
         for t in self._trace_visible():
-            did = f"dest:{t['title']}"
+            did = by_ip.get(t["ip"]) or f"dest:{t['title']}"
             dest = nodes.get(did)
             if dest is None:
                 continue
