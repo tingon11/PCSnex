@@ -452,7 +452,19 @@ class MapView(ctk.CTkFrame):
         drawn: set = set()
         for ip, hops in self._trace_routes().items():
             pts = [screen(h["lat"], h["lon"]) for h in hops]
-            if ip not in linked:
+            if ip in linked:
+                # la destinazione è sulla mappa: la sua linea (che passa dai router, se hanno una posizione) si
+                # evidenzia in giallo tratteggiato, con un anello sul punto d'arrivo; si vede anche quando nessun
+                # router pubblico ha risposto
+                path = linked[ip]["pts"]
+                if len(path) >= 2:
+                    c.create_line(*[v for q in path for v in q], fill=TRACE_COLOR, width=1.8, dash=(6, 4),
+                                  smooth=True, capstyle="round", tags=("trace",))
+                x, y = linked[ip]["end"]
+                if (round(x), round(y)) not in drawn:
+                    drawn.add((round(x), round(y)))
+                    c.create_oval(x - 8, y - 8, x + 8, y + 8, outline=TRACE_COLOR, width=1.5, tags=("trace",))
+            else:
                 t = next((t for t in self.traces if t["ip"] == ip), None)
                 fin = next((h for h in (t["hops"] if t else []) if h.get("final") and h.get("lat") is not None), None)
                 chain = ([home_xy] if home_xy else []) + pts + ([screen(fin["lat"], fin["lon"])] if fin else [])

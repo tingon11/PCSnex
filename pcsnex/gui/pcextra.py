@@ -568,13 +568,11 @@ class PcMixin:
             for h in t["hops"]:
                 if h["final"] or (h["ip"] and h["ip"] == t["ip"]):
                     break
-                if h["ip"]:
-                    hid = f"hop:{h['ip']}"
-                    lan = is_private(h["ip"])
-                    label = h["ip"] + ("" if lan else f" · {(h.get('org') or '')[:22]}")
-                else:
-                    hid = f"hop:*:{t['ip']}:{h['ttl']}"
-                    label = "*"
+                if not h["ip"]:
+                    continue                             # router che non risponde ("*"): non si disegna
+                hid = f"hop:{h['ip']}"
+                lan = is_private(h["ip"])
+                label = h["ip"] + ("" if lan else f" · {(h.get('org') or '')[:22]}")
                 chain.append((hid, label, h))
             if not chain:
                 continue
