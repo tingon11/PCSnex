@@ -45,18 +45,25 @@ class _ICMP_ECHO_REPLY(ctypes.Structure):
 
 
 _icmp = None
+_icmp_lock = threading.Lock()
 
 
 def _api():
+    """La DLL con i tipi già impostati. Con il lucchetto: i thread dei vari hop partono insieme e uno non
+    deve usare IcmpCreateFile prima che abbia il tipo di ritorno giusto (handle a 64 bit troncato = crash)."""
     global _icmp
-    if _icmp is None:
-        _icmp = ctypes.WinDLL("iphlpapi.dll")
-        _icmp.IcmpCreateFile.restype = wintypes.HANDLE
-        _icmp.IcmpCloseHandle.argtypes = [wintypes.HANDLE]
-        _icmp.IcmpSendEcho.argtypes = [wintypes.HANDLE, wintypes.ULONG, ctypes.c_void_p, wintypes.WORD,
-                                       ctypes.POINTER(_IP_OPTION_INFORMATION), ctypes.c_void_p, wintypes.DWORD,
-                                       wintypes.DWORD]
-        _icmp.IcmpSendEcho.restype = wintypes.DWORD
+    with _icmp_lock:
+        if _icmp is None:
+            dll = ctypes.WinDLL("iphlpapi.dll")
+            dll.IcmpCreateFile.restype = wintypes.HANDLE
+            dll.IcmpCreateFile.argtypes = []
+            dll.IcmpCloseHandle.argtypes = [wintypes.HANDLE]
+            dll.IcmpCloseHandle.restype = wintypes.BOOL
+            dll.IcmpSendEcho.argtypes = [wintypes.HANDLE, wintypes.ULONG, ctypes.c_void_p, wintypes.WORD,
+                                         ctypes.POINTER(_IP_OPTION_INFORMATION), ctypes.c_void_p, wintypes.DWORD,
+                                         wintypes.DWORD]
+            dll.IcmpSendEcho.restype = wintypes.DWORD
+            _icmp = dll
     return _icmp
 
 
@@ -71,7 +78,10 @@ def _probe(dst: int, ttl: int, timeout: int) -> tuple[str | None, int | None, in
         opts = _IP_OPTION_INFORMATION(ttl, 0, 0, 0, None)
         size = ctypes.sizeof(_ICMP_ECHO_REPLY) + len(data) + 8 + 64
         buf = ctypes.create_string_buffer(size)
-        n = api.IcmpSendEcho(h, dst, data, len(data), ctypes.byref(opts), buf, size, timeout)
+        try:
+            n = api.IcmpSendEcho(h, dst, data, len(data), ctypes.byref(opts), buf, size, timeout)
+        except OSError:
+            return None, None, -1
         if not n:
             return None, None, -1
         r = _ICMP_ECHO_REPLY.from_buffer(buf)

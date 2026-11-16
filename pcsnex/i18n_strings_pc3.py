@@ -19,4 +19,7 @@ PC_STRINGS_3 = {
 "raggiunta": ("reached", "erreicht", "atteinte", "alcanzado", "bereikt", "osiągnięte", "επιτεύχθηκε", "u arrit"),
 "{n} catene in tutto": ("{n} chains in total", "{n} Ketten insgesamt", "{n} chaînes au total", "{n} cadenas en total", "{n} ketens in totaal", "łącznie {n} łańcuchów", "{n} αλυσίδες συνολικά", "{n} zinxhirë gjithsej"),
 "Indirizzi locali su grafo e mappa": ("Local addresses on graph and map", "Lokale Adressen in Graph und Karte", "Adresses locales sur graphe et carte", "Direcciones locales en grafo y mapa", "Lokale adressen in graaf en kaart", "Adresy lokalne na grafie i mapie", "Τοπικές διευθύνσεις σε γράφο και χάρτη", "Adresat lokale në graf dhe hartë"),
+"destinazione raggiunta": ("destination reached", "Ziel erreicht", "destination atteinte", "destino alcanzado", "bestemming bereikt", "miejsce docelowe osiągnięte", "ο προορισμός επιτεύχθηκε", "destinacioni u arrit"),
+"la destinazione non risponde": ("the destination does not respond", "das Ziel antwortet nicht", "la destination ne répond pas", "el destino no responde", "de bestemming reageert niet", "miejsce docelowe nie odpowiada", "ο προορισμός δεν απαντά", "destinacioni nuk përgjigjet"),
+"destinazione {i} di {n}": ("destination {i} of {n}", "Ziel {i} von {n}", "destination {i} sur {n}", "destino {i} de {n}", "bestemming {i} van {n}", "miejsce docelowe {i} z {n}", "προορισμός {i} από {n}", "destinacioni {i} nga {n}"),
 }

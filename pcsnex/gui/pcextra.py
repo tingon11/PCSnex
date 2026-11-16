@@ -376,6 +376,9 @@ class PcMixin:
             return self.log(tr("traceroute già in corso…"))
         self._trace_busy = True
         self._trace_title = title
+        self._trace_on_map = True
+        self.map.trace_focus = False             # un trace nuovo: niente animazione finché non è finito
+        self.map._tanim = None
         n = len(targets)
         # stato di ogni destinazione: "wait" -> "run" -> "done". Le tracce fatte prima restano (mappa e grafo):
         # una destinazione già tracciata viene rifatta, le altre si aggiungono.
@@ -437,9 +440,29 @@ class PcMixin:
             self._trace_busy = False
             self.log(tr("traceroute finito: {n} destinazioni", n=n), "ok")
             self._ui(self._trace_push)
+            self._ui(self._trace_anim_start)
             # sul grafo la catena è cresciuta verso il basso: si inquadra tutto
             self._ui(lambda: self.after(2500, lambda: self.graph.fit() if self.tab == "graph" else None))
         threading.Thread(target=wait, daemon=True).start()
+
+    def _trace_anim_start(self) -> None:
+        """Trace finito: sulla mappa (solo lì) il percorso animato, finché la finestra del trace resta aperta."""
+        w = getattr(self, "_trace_win", None)
+        if w is None or not w.winfo_exists() or w.state() == "withdrawn":
+            return
+        batch = [t for t in getattr(self, "_trace_batch", []) if t["hops"] and any(self._app_shown(a) for a in t["apps"])]
+        self.map.start_trace_anim(batch)
+
+    def _trace_window_close(self) -> None:
+        """Chiusura della finestra: la mappa torna com'era prima del trace (il grafo resta com'è)."""
+        w = getattr(self, "_trace_win", None)
+        if w is not None and w.winfo_exists():
+            w.withdraw()
+        self._trace_on_map = False
+        self.map.trace_focus = False
+        self.map._tanim = None
+        self.map.set_traces([], "")
+        self.map.redraw()
 
     def _trace_visible(self) -> list[dict]:
         """Le tracce delle app visibili (Nascondi tutte / app tolta dall'elenco le nascondono)."""
@@ -457,13 +480,16 @@ class PcMixin:
         bar = tr("Traceroute {t}: {d}/{n}…", t=title, d=done, n=n) if done < n else tr("Traceroute {t}", t=title)
         if len(traces) > n:
             bar += "  ·  " + tr("{n} catene in tutto", n=len(traces))
-        self.map.set_traces(self._trace_visible(), bar)
+        if getattr(self, "_trace_on_map", True):
+            self.map.set_traces(self._trace_visible(), bar)
         self._trace_window_update()
 
     def _trace_clear(self) -> None:
         self._traces = []
         self._trace_batch = []
         self._graph_t = 0.0
+        self.map.trace_focus = False
+        self.map._tanim = None
         self.map.set_traces([], "")
         w = getattr(self, "_trace_win", None)
         if w is not None and w.winfo_exists():
@@ -488,24 +514,24 @@ class PcMixin:
         self._tw_title.pack(fill="x", padx=16, pady=(12, 2))
         self._tw_status = ctk.CTkLabel(box, text="", font=f.small, text_color=theme.TEXT_DIM, anchor="w", justify="left")
         self._tw_status.pack(fill="x", padx=16)
-        self._tw_bar = ctk.CTkProgressBar(box, height=8, progress_color="#f5b942")
+        self._tw_bar = ctk.CTkProgressBar(box, height=8, progress_color="#22e5ff")
         self._tw_bar.pack(fill="x", padx=16, pady=(6, 8))
         cols = [("dest", tr("Destinazione"), 200, True, "w"), ("hop", "Hop", 40, False, "e"), ("ip", "IP", 130, False, "w"),
                 ("ms", "ms", 50, False, "e"), ("org", tr("Operatore"), 190, True, "w"), ("place", tr("Luogo"), 150, True, "w"),
                 ("name", tr("Nome"), 200, True, "w")]
-        self._tw_table = Table(box, cols, tags={"row": theme.TEXT, "head": "#f5b942", "star": theme.TEXT_FAINT,
+        self._tw_table = Table(box, cols, tags={"row": theme.TEXT, "head": "#22e5ff", "star": theme.TEXT_FAINT,
                                                 "lan": theme.TEXT_DIM, "final": theme.OK})
         self._tw_table.pack(fill="both", expand=True, padx=16)
         ctk.CTkLabel(box, text=tr("* = il router non risponde (succede spesso) · in verde la destinazione raggiunta"),
                      font=f.small, text_color=theme.TEXT_DIM, anchor="w").pack(fill="x", padx=16, pady=(6, 0))
         foot = ctk.CTkFrame(box, fg_color="transparent")
         foot.pack(fill="x", padx=16, pady=10)
-        button(foot, tr("Chiudi"), w.withdraw, primary=True).pack(side="right")
+        button(foot, tr("Chiudi"), self._trace_window_close, primary=True).pack(side="right")
         button(foot, tr("Togli dalla mappa e dal grafo"), self._trace_clear, danger=True).pack(side="right", padx=(0, 8))
         button(foot, tr("Mappa"), lambda: self._show_tab("map")).pack(side="right", padx=(0, 8))
         button(foot, tr("Grafo"), lambda: self._show_tab("graph")).pack(side="right", padx=(0, 8))
-        w.protocol("WM_DELETE_WINDOW", w.withdraw)
-        w.bind("<Escape>", lambda _e: w.withdraw())
+        w.protocol("WM_DELETE_WINDOW", self._trace_window_close)
+        w.bind("<Escape>", lambda _e: self._trace_window_close())
         w.after(60, lambda: w.lift() if w.winfo_exists() else None)
 
     def _trace_window_update(self) -> None:

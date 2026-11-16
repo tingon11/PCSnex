@@ -36,6 +36,7 @@ import customtkinter as ctk
 from PIL import Image, ImageDraw, ImageTk
 
 from ..i18n import tr
+from ..model import is_local as _is_local
 from ..vector import STYLES, VectorMap
 from . import theme
 from .. import risk as risk_mod
@@ -56,7 +57,7 @@ SPREAD_Z = 4                 # da questo zoom gli IP di uno stesso punto si apro
 BORN_SEC = 1.3               # durata del lampo di una connessione nuova
 ZOOM_FRAMES = 7              # fotogrammi dello zoom progressivo
 OVERLAY_TAGS = ("link", "pt", "phone", "pp", "tip", "label", "fx", "trace")
-TRACE_COLOR = "#f5b942"      # catena del traceroute
+TRACE_COLOR = "#22e5ff"      # traceroute: ciano, un colore che sulla mappa non usa nient'altro
 HEAT_ALPHA = (0, 40, 58, 76, 96, 120)    # opacità degli stati per livello di traffico (0 = niente)
 
 
@@ -283,6 +284,9 @@ class MapView(ctk.CTkFrame):
         self.on_locate: Callable[[], None] | None = None   # pulsante "trova la mia posizione"
         self.traces: list[dict] = []              # traceroute: [{"title", "ip", "hops": [{lat, lon, ttl, ip, ...}]}]
         self.on_trace_close: Callable[[], None] | None = None
+        self.hide_local = False                   # spunta "Indirizzi locali su grafo e mappa" spenta
+        self.trace_focus = False                  # animazione del traceroute: sulla mappa solo il percorso
+        self._tanim: dict | None = None
 
         c = self.canvas
         c.bind("<Configure>", lambda e: self.redraw())
@@ -445,46 +449,221 @@ class MapView(ctk.CTkFrame):
         return out
 
     def _draw_traces(self, screen, home_xy, linked: dict) -> None:
-        """I router di ogni traceroute. Se la destinazione è già sulla mappa la sua linea passa già dai router
-        (vedi _draw_overlay): qui solo i segni dei router; altrimenti anche la catena tratteggiata."""
+        """Ogni traceroute in un colore che non usa nient'altro (ciano), con gli hop numerati lungo la linea.
+        Gli hop con una posizione stanno al loro posto; quelli senza (rete locale, operatore, IP non nel database)
+        si distribuiscono sulla linea fra il PC, gli hop noti e la destinazione, nell'ordine dei salti."""
         c = self.canvas
-        fnt = (theme.mono_font(), 8)
+        fnt = (theme.mono_font(), 8, "bold")
+        lab_fnt = (theme.mono_font(), 8)
         drawn: set = set()
-        for ip, hops in self._trace_routes().items():
-            pts = [screen(h["lat"], h["lon"]) for h in hops]
+        for t in self.traces:
+            ip = t["ip"]
+            hops = [h for h in t["hops"] if h.get("ip")]                    # i "*" non si disegnano
+            if self.hide_local:
+                hops = [h for h in hops if not _is_local(h["ip"])]
+            fin = next((h for h in hops if h.get("final") or h["ip"] == ip), None)
+            route = self._trace_routes().get(ip, [])
             if ip in linked:
-                # la destinazione è sulla mappa: la sua linea (che passa dai router, se hanno una posizione) si
-                # evidenzia in giallo tratteggiato, con un anello sul punto d'arrivo; si vede anche quando nessun
-                # router pubblico ha risposto
                 path = linked[ip]["pts"]
-                if len(path) >= 2:
-                    c.create_line(*[v for q in path for v in q], fill=TRACE_COLOR, width=1.8, dash=(6, 4),
-                                  smooth=True, capstyle="round", tags=("trace",))
-                x, y = linked[ip]["end"]
-                if (round(x), round(y)) not in drawn:
-                    drawn.add((round(x), round(y)))
-                    c.create_oval(x - 8, y - 8, x + 8, y + 8, outline=TRACE_COLOR, width=1.5, tags=("trace",))
+                end = linked[ip]["end"]
             else:
-                t = next((t for t in self.traces if t["ip"] == ip), None)
-                fin = next((h for h in (t["hops"] if t else []) if h.get("final") and h.get("lat") is not None), None)
-                chain = ([home_xy] if home_xy else []) + pts + ([screen(fin["lat"], fin["lon"])] if fin else [])
-                if len(chain) >= 2:
-                    c.create_line(*[v for q in chain for v in q], fill=TRACE_COLOR, width=1.6, dash=(5, 3),
-                                  capstyle="round", tags=("trace",))
-                if fin:
-                    x, y = chain[-1]
-                    c.create_oval(x - 5, y - 5, x + 5, y + 5, fill=TRACE_COLOR, outline=TRACE_COLOR, tags=("trace",))
-            for (x, y), h in zip(pts, hops):
-                key = (round(x), round(y))
-                if key in drawn:                         # router in comune fra più catene: un segno solo
+                end = screen(fin["lat"], fin["lon"]) if fin and fin.get("lat") is not None else None
+                mids = [screen(h["lat"], h["lon"]) for h in route]
+                if home_xy is None or end is None and not mids:
+                    path = mids
+                else:
+                    path = self._route_pts(home_xy, mids[:-1] if end is None else mids, end or mids[-1])
+            if len(path) >= 2:
+                flat = [v for q in path for v in q]
+                c.create_line(*flat, fill=_mix(TRACE_COLOR, SEA, 0.65), width=7, smooth=True, capstyle="round",
+                              tags=("trace",))
+                c.create_line(*flat, fill=TRACE_COLOR, width=2.6, smooth=True, capstyle="round", tags=("trace",))
+            # posizione di ogni hop: noti al loro posto, gli altri in proporzione fra due punti noti
+            anchors = [(0, home_xy)] if home_xy else []
+            for h in route:
+                anchors.append((h["ttl"], screen(h["lat"], h["lon"])))
+            if end is not None:
+                anchors.append(((fin or {}).get("ttl", 99), end))
+            anchors.sort(key=lambda a: a[0])
+            known = {h["ttl"]: screen(h["lat"], h["lon"]) for h in route}
+
+            # i punti noti diventano frazioni del percorso disegnato (che è curvo: arco di cerchio massimo),
+            # così gli hop senza posizione cadono SULLA linea e non sulla retta fra due punti lontani
+            cum = self._length(path) if len(path) >= 2 else None
+
+            def frac_of(xy) -> float:
+                i = min(range(len(path)), key=lambda j: (path[j][0] - xy[0]) ** 2 + (path[j][1] - xy[1]) ** 2)
+                return cum[i] / cum[-1] if cum[-1] else 0.0
+
+            fr = [(a[0], frac_of(a[1])) for a in anchors] if cum else []
+
+            def where(ttl):
+                if ttl in known:
+                    return known[ttl]
+                if cum:
+                    prev = max((a for a in fr if a[0] < ttl), key=lambda a: a[0], default=None)
+                    nxt = min((a for a in fr if a[0] > ttl), key=lambda a: a[0], default=None)
+                    if prev and nxt:
+                        f = prev[1] + (nxt[1] - prev[1]) * (ttl - prev[0]) / (nxt[0] - prev[0])
+                    else:
+                        f = (prev or nxt)[1] if (prev or nxt) else 0.0
+                    return self._at(path, cum, max(0.0, min(1.0, f)))
+                prev = max((a for a in anchors if a[0] < ttl), key=lambda a: a[0], default=None)
+                nxt = min((a for a in anchors if a[0] > ttl), key=lambda a: a[0], default=None)
+                if prev and nxt:
+                    k = (ttl - prev[0]) / (nxt[0] - prev[0])
+                    return prev[1][0] + (nxt[1][0] - prev[1][0]) * k, prev[1][1] + (nxt[1][1] - prev[1][1]) * k
+                return (prev or nxt or (0, None))[1]
+
+            for h in hops:
+                pos = end if h is fin and end is not None else where(h["ttl"])
+                if pos is None:
+                    continue
+                x, y = pos
+                key = (round(x / 4), round(y / 4), h["ttl"])
+                if key in drawn:
                     continue
                 drawn.add(key)
-                r = 3.5
-                c.create_oval(x - r, y - r, x + r, y + r, fill=SEA, outline=TRACE_COLOR, width=1.5, tags=("trace",))
-                ttls = h.get("ttls") or [h["ttl"]]
-                nums = ",".join(map(str, ttls[:4])) + ("…" if len(ttls) > 4 else "")
-                text = nums if self.z < 5 else f"{nums} {h.get('org') or h.get('ip') or ''}"[:42]
-                c.create_text(x + r + 3, y - r - 2, text=text, anchor="sw", fill=TRACE_COLOR, font=fnt, tags=("trace",))
+                r = 8 if h is fin else 6.5
+                c.create_oval(x - r, y - r, x + r, y + r, fill=TRACE_COLOR, outline=SEA, width=1.5, tags=("trace",))
+                c.create_text(x, y, text=str(h["ttl"]), fill="#04161c", font=fnt, tags=("trace",))
+                if self.z >= 5 and h is not fin:
+                    c.create_text(x + r + 3, y, text=(h.get("org") or h["ip"])[:30], anchor="w", fill=TRACE_COLOR,
+                                  font=lab_fnt, tags=("trace",))
+
+    # ------------------------------------------------------------------ animazione del traceroute
+    HOP_SEC = 0.55             # un hop ogni ... secondi
+    HOLD_SEC = 3.0             # all'arrivo: etichetta, poi si ricomincia
+
+    def start_trace_anim(self, traces: list[dict]) -> None:
+        """Sulla mappa solo i percorsi del traceroute, disegnati un hop alla volta, una destinazione dopo l'altra,
+        in loop. Gli hop senza posizione stanno sulla linea, in proporzione fra i punti noti."""
+        seq = []
+        if self.home is None:
+            return
+        for t in traces:
+            hops = [h for h in t["hops"] if h.get("ip")]
+            if self.hide_local:
+                hops = [h for h in hops if not _is_local(h["ip"])]
+            fin = next((h for h in hops if h.get("final") or h["ip"] == t["ip"]), None)
+            if fin and fin.get("lat") is not None:
+                end = (fin["lat"], fin["lon"])
+            else:
+                end = next(((x.lat, x.lon) for x in self.links if x.ip == t["ip"]), None)
+            if end is None:
+                continue
+            mids = [h for h in hops if h is not fin]
+            last_ttl = (fin or {}).get("ttl") or ((mids[-1]["ttl"] + 1) if mids else 1)
+            anchors = [(0, self.home[0], self.home[1])]
+            anchors += [(h["ttl"], h["lat"], h["lon"]) for h in mids if h.get("lat") is not None]
+            anchors.append((last_ttl, end[0], end[1]))
+            anchors.sort(key=lambda a: a[0])
+            seg = 24
+            poly: list = []
+            for a, b in zip(anchors, anchors[1:]):
+                pts = great_circle(a[1], a[2], b[1], b[2], seg)
+                poly += pts if not poly else pts[1:]
+            steps = []
+            for h in mids:
+                i = next((k for k, a in enumerate(anchors) if a[0] == h["ttl"]), None)
+                if i is None:              # senza posizione: fra l'ancora prima e quella dopo
+                    i0 = max(k for k, a in enumerate(anchors) if a[0] < h["ttl"])
+                    i1 = min((k for k, a in enumerate(anchors) if a[0] > h["ttl"]), default=i0)
+                    span = anchors[i1][0] - anchors[i0][0] or 1
+                    pos = i0 * seg + (i1 - i0) * seg * (h["ttl"] - anchors[i0][0]) / span
+                else:
+                    pos = i * seg
+                steps.append((h, min(len(poly) - 1, round(pos))))
+            steps.append((fin or {"ttl": last_ttl, "ip": t["ip"]}, len(poly) - 1))
+            seq.append({"title": t["title"], "ip": t["ip"], "reached": bool(fin and fin.get("final")),
+                        "poly": poly, "steps": steps})
+        if not seq:
+            return
+        self._tanim = {"seq": seq, "i": 0, "shown": 0, "next": time.monotonic() + 0.3, "hold": None}
+        self.trace_focus = True
+        self._fit_latlon([p for s in seq for p in s["poly"]])
+
+    def stop_trace_anim(self) -> None:
+        self.trace_focus = False
+        self._tanim = None
+        self.redraw()
+
+    def _fit_latlon(self, pts: list) -> None:
+        """Inquadra i punti (lat, lon): lo zoom più grande in cui stanno tutti nello schermo."""
+        w, h = max(200, self.canvas.winfo_width()), max(200, self.canvas.winfo_height())
+        if not pts:
+            return self.redraw()
+        for z in range(min(9, self.max_zoom()), 0, -1):
+            xy = [project(la, lo, z) for la, lo in pts]
+            xs, ys = [p[0] for p in xy], [p[1] for p in xy]
+            if max(xs) - min(xs) <= w * 0.75 and max(ys) - min(ys) <= h * 0.7:
+                self.z = z
+                self.cx, self.cy = (max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2
+                break
+        self._glide = None
+        self.redraw()
+
+    def _trace_anim_tick(self) -> None:
+        a, now = self._tanim, time.monotonic()
+        if a["hold"] is not None:
+            if now < a["hold"]:
+                return
+            a["i"] = (a["i"] + 1) % len(a["seq"])          # destinazione successiva (poi si ricomincia)
+            a["shown"], a["hold"], a["next"] = 0, None, now + 0.4
+            return self._draw_overlay()
+        if now < a["next"]:
+            return
+        cur = a["seq"][a["i"]]
+        a["shown"] += 1
+        a["next"] = now + self.HOP_SEC
+        if a["shown"] >= len(cur["steps"]):
+            a["hold"] = now + self.HOLD_SEC
+        self._draw_overlay()
+
+    def _draw_trace_anim(self, screen) -> None:
+        a = self._tanim
+        if not a:
+            return
+        c = self.canvas
+        cur = a["seq"][a["i"]]
+        steps = cur["steps"][:a["shown"]]
+        fnt = (theme.mono_font(), 8, "bold")
+        if steps:
+            upto = steps[-1][1]
+            pts = [screen(la, lo) for la, lo in cur["poly"][:upto + 1]]
+            if len(pts) >= 2:
+                flat = [v for q in pts for v in q]
+                c.create_line(*flat, fill=_mix(TRACE_COLOR, SEA, 0.65), width=8, capstyle="round", tags=("trace",))
+                c.create_line(*flat, fill=TRACE_COLOR, width=3, capstyle="round", tags=("trace",))
+        last = len(cur["steps"]) - 1
+        for k, (h, idx) in enumerate(steps):
+            x, y = screen(*cur["poly"][idx])
+            end = k == last
+            r = 9 if end else 7
+            c.create_oval(x - r, y - r, x + r, y + r, fill=TRACE_COLOR, outline=SEA, width=1.5, tags=("trace",))
+            c.create_text(x, y, text=str(h.get("ttl", "")), fill="#04161c", font=fnt, tags=("trace",))
+            if not end and (k == len(steps) - 1 or self.z >= 6):
+                c.create_text(x + r + 4, y, text=(h.get("org") or h.get("ip") or "")[:32], anchor="w",
+                              fill=TRACE_COLOR, font=(theme.mono_font(), 8), tags=("trace",))
+        if a["hold"] is not None and steps:
+            x, y = screen(*cur["poly"][-1])
+            n = len(cur["steps"])
+            text = ("✓ " + tr("destinazione raggiunta") if cur["reached"]
+                    else "✕ " + tr("la destinazione non risponde")) + f"  ·  {cur['title']}  ·  {n} hop"
+            t = c.create_text(x + 14, y - 14, text=text, anchor="sw", fill="#04161c",
+                              font=(theme.mono_font(), 9, "bold"), tags=("trace",))
+            x0, y0, x1, y1 = c.bbox(t)
+            if x1 + 10 > c.winfo_width():              # niente uscite dal bordo: l'etichetta va a sinistra del punto
+                c.move(t, -(x1 - x0) - 28, 0)
+            if y0 < 10:
+                c.move(t, 0, 30)
+            x0, y0, x1, y1 = c.bbox(t)
+            bg = c.create_rectangle(x0 - 6, y0 - 3, x1 + 6, y1 + 3, fill=TRACE_COLOR, outline="", tags=("trace",))
+            c.tag_lower(bg, t)
+        if len(a["seq"]) > 1:
+            c.create_text(14, c.winfo_height() - 40, anchor="sw", fill=TRACE_COLOR, font=(theme.mono_font(), 9, "bold"),
+                          text=tr("destinazione {i} di {n}", i=a["i"] + 1, n=len(a["seq"])) + f"  ·  {cur['title']}",
+                          tags=("trace",))
 
     def toggle_heat(self) -> None:
         self.heat = not self.heat
@@ -850,11 +1029,21 @@ class MapView(ctk.CTkFrame):
         return STYLES["dark" if self.dark else "light"]["land"] if self._vector_on() else LAND
 
     def _draw_overlay(self) -> None:
+        if self.trace_focus:
+            # animazione del traceroute: le altre connessioni spariscono (solo dalla mappa, solo per ora)
+            saved, self.links = self.links, []
+            try:
+                return self._draw_overlay_real()
+            finally:
+                self.links = saved
+        return self._draw_overlay_real()
+
+    def _draw_overlay_real(self) -> None:
         c = self.canvas
         for tag in OVERLAY_TAGS:
             c.delete(tag)
         self._paths, self._fx, self._rings = [], [], []
-        if not self.links and self.home is None and not self.traces:
+        if not self.links and self.home is None and not self.traces and not self.trace_focus:
             return
         ox, oy = self._offset()
         W = self.world
@@ -1004,7 +1193,9 @@ class MapView(ctk.CTkFrame):
             elif self.z >= 4 and not sel:
                 c.create_text(x + r + 4, y, text=cl["place"] + (f"  +{len(cl['cities']) - 1}" if many else ""),
                               anchor="w", fill=theme.TEXT_SOFT, font=(theme.mono_font(), 9), tags=("label",))
-        if self.traces:
+        if self.trace_focus:
+            self._draw_trace_anim(screen)
+        elif self.traces:
             self._draw_traces(screen, (hx, hy) if home else None, {p["link"].ip: p for p in self._paths})
         if home:
             sonar = c.create_oval(hx - 16, hy - 16, hx + 16, hy + 16, outline=_mix(theme.ACCENT, bg, 0.5),
@@ -1140,6 +1331,8 @@ class MapView(ctk.CTkFrame):
             if not self._vdone.empty():
                 self._vcollect()
             if self.active and not self._zoom:
+                if self.trace_focus and self._tanim:
+                    self._trace_anim_tick()
                 if self._glide and not self._drag:
                     self._glide_step()
                 if self._paths and not self._drag:
