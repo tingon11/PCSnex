@@ -356,6 +356,7 @@ class App(AnalysisMixin, PcMixin, ctk.CTk):
         section("Dati")
         place(button(side, tr("Esporta CSV · JSON · pcapng"), self._export))
         place(button(side, "▤  " + tr("Report HTML"), lambda: self._report()))
+        place(button(side, "⎙  " + tr("Report PDF"), lambda: self._report(pdf=True)))
         place(button(side, tr("Apri cartella export"), self._open_out))
         section("Aiuto")
         self.btn_manual = button(side, "📖  " + tr("Manuale"), self._open_manual, height=34)

@@ -816,6 +816,7 @@ class AnalysisMixin:
         button(row, tr("Apri"), self._open_session).pack(side="left", padx=(8, 0))
         button(row, "▶  " + tr("Rivedi"), self._replay_session).pack(side="left", padx=(8, 0))
         button(row, tr("Report"), self._report_selected).pack(side="left", padx=(8, 0))
+        button(row, "PDF", lambda: self._report_selected(pdf=True)).pack(side="left", padx=(8, 0))
         button(row, tr("Elimina"), self._delete_session, danger=True).pack(side="left", padx=(8, 0))
         button(row, tr("Apri cartella"), lambda: self._open_dir(self.sessions.root)).pack(side="right")
         button(row, "⟳", self._refresh_sessions, width=34).pack(side="right", padx=(0, 8))
@@ -898,9 +899,10 @@ class AnalysisMixin:
         self._sess_write(lines)
 
     # ---------------------------------------------------------------- report HTML
-    def _report(self, session: Session | None = None) -> None:
+    def _report(self, session: Session | None = None, pdf: bool = False) -> None:
         """Report HTML della sessione (quella in corso, quella in replay o quella passata): un file solo in
-        captures/, aperto subito nel browser. Da lì si stampa o si salva in PDF."""
+        captures/, aperto subito nel browser. Da lì si stampa o si salva in PDF. Con pdf=True il PDF si crea
+        direttamente (Edge/Chrome in background, pdf.py) e si apre quello."""
         s = session
         if s is None and getattr(self, "_replay", None):
             s = self._replay.session
@@ -916,6 +918,8 @@ class AnalysisMixin:
         except Exception as e:  # noqa: BLE001
             return self.log(tr("report non riuscito: {e}", e=e), "err")
         self.log(tr("report salvato: {p}", p=path), "ok")
+        if pdf:
+            return self._report_pdf(path)
         try:
             if os.name == "nt":
                 os.startfile(path)  # type: ignore[attr-defined]
@@ -925,14 +929,32 @@ class AnalysisMixin:
         except OSError as e:
             self.log(tr("impossibile aprire il report: {e}", e=e), "err")
 
-    def _report_selected(self) -> None:
+    def _report_pdf(self, html_path: str) -> None:
+        from .. import pdf as pdfmod
+        self.log(tr("creazione del PDF…"))
+
+        def run():
+            try:
+                out = pdfmod.html_to_pdf(html_path)
+            except pdfmod.PdfError as e:
+                self.log(tr("PDF non creato: {e}", e=tr(str(e))) + " · " + tr("apro il report HTML"), "err")
+                out = html_path
+            else:
+                self.log(tr("PDF salvato: {p}", p=out), "ok")
+            try:
+                os.startfile(out)  # type: ignore[attr-defined]
+            except (OSError, AttributeError) as e:
+                self.log(tr("impossibile aprire il report: {e}", e=e), "err")
+        threading.Thread(target=run, daemon=True).start()
+
+    def _report_selected(self, pdf: bool = False) -> None:
         if not self._sess_sel:
             return self.log(tr("scegli una sessione dall'elenco"), "err")
         try:
             s = self.sessions.load(self._sess_rows[self._sess_sel[-1]]["path"])
         except (OSError, ValueError) as e:
             return self.log(tr("sessione non leggibile: {e}", e=e), "err")
-        self._report(s)
+        self._report(s, pdf=pdf)
 
     def _replay_session(self) -> None:
         """Rivedi: apre la sessione selezionata nel replay (barra in basso, viste come dal vivo)."""
