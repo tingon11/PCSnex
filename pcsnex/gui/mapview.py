@@ -417,35 +417,59 @@ class MapView(ctk.CTkFrame):
         if self.active and not self._zoom and not self._drag:
             self._draw_overlay()
 
-    def _draw_traces(self, screen, home_xy) -> None:
-        """Ogni traceroute: dal PC attraverso i router con una posizione, fino alla destinazione."""
-        c = self.canvas
-        fnt = (theme.mono_font(), 8)
+    def _trace_routes(self) -> dict[str, list[dict]]:
+        """IP tracciato -> router intermedi con una posizione (senza la destinazione e senza doppioni di fila)."""
+        out: dict[str, list[dict]] = {}
         for t in self.traces:
-            pts, labels = [], []
-            if home_xy:
-                pts.append(home_xy)
-                labels.append(None)
+            hops = []
             for h in t["hops"]:
+                if h.get("final") or h.get("ip") == t["ip"]:
+                    break
                 if h.get("lat") is None:
                     continue
-                x, y = screen(h["lat"], h["lon"])
-                if pts and abs(pts[-1][0] - x) < 2 and abs(pts[-1][1] - y) < 2:
-                    if labels[-1] is not None:
-                        labels[-1][1].append(h["ttl"])
+                if hops and abs(hops[-1]["lat"] - h["lat"]) < 1e-4 and abs(hops[-1]["lon"] - h["lon"]) < 1e-4:
+                    hops[-1].setdefault("ttls", [hops[-1]["ttl"]]).append(h["ttl"])
                     continue
-                pts.append((x, y))
-                labels.append((h, [h["ttl"]]))
-            if len(pts) >= 2:
-                c.create_line(*[v for p in pts for v in p], fill=TRACE_COLOR, width=1.6, dash=(5, 3),
-                              capstyle="round", tags=("trace",))
-            for (x, y), lab in zip(pts, labels):
-                if lab is None:
+                hops.append(dict(h))
+            out[t["ip"]] = hops
+        return out
+
+    @staticmethod
+    def _route_pts(start, mids: list, end) -> list:
+        """Spezzata PC -> router -> destinazione, con punti intermedi (i puntini del traffico la seguono)."""
+        pts = [start] + mids + [end]
+        out = [pts[0]]
+        for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+            n = max(2, min(16, int(math.hypot(x1 - x0, y1 - y0) / 25)))
+            out += [(x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n) for k in range(1, n + 1)]
+        return out
+
+    def _draw_traces(self, screen, home_xy, linked: dict) -> None:
+        """I router di ogni traceroute. Se la destinazione è già sulla mappa la sua linea passa già dai router
+        (vedi _draw_overlay): qui solo i segni dei router; altrimenti anche la catena tratteggiata."""
+        c = self.canvas
+        fnt = (theme.mono_font(), 8)
+        drawn: set = set()
+        for ip, hops in self._trace_routes().items():
+            pts = [screen(h["lat"], h["lon"]) for h in hops]
+            if ip not in linked:
+                t = next((t for t in self.traces if t["ip"] == ip), None)
+                fin = next((h for h in (t["hops"] if t else []) if h.get("final") and h.get("lat") is not None), None)
+                chain = ([home_xy] if home_xy else []) + pts + ([screen(fin["lat"], fin["lon"])] if fin else [])
+                if len(chain) >= 2:
+                    c.create_line(*[v for q in chain for v in q], fill=TRACE_COLOR, width=1.6, dash=(5, 3),
+                                  capstyle="round", tags=("trace",))
+                if fin:
+                    x, y = chain[-1]
+                    c.create_oval(x - 5, y - 5, x + 5, y + 5, fill=TRACE_COLOR, outline=TRACE_COLOR, tags=("trace",))
+            for (x, y), h in zip(pts, hops):
+                key = (round(x), round(y))
+                if key in drawn:                         # router in comune fra più catene: un segno solo
                     continue
-                h, ttls = lab
-                r = 5 if h.get("final") else 3.5
-                c.create_oval(x - r, y - r, x + r, y + r, fill=SEA if not h.get("final") else TRACE_COLOR,
-                              outline=TRACE_COLOR, width=1.5, tags=("trace",))
+                drawn.add(key)
+                r = 3.5
+                c.create_oval(x - r, y - r, x + r, y + r, fill=SEA, outline=TRACE_COLOR, width=1.5, tags=("trace",))
+                ttls = h.get("ttls") or [h["ttl"]]
                 nums = ",".join(map(str, ttls[:4])) + ("…" if len(ttls) > 4 else "")
                 text = nums if self.z < 5 else f"{nums} {h.get('org') or h.get('ip') or ''}"[:42]
                 c.create_text(x + r + 3, y - r - 2, text=text, anchor="sw", fill=TRACE_COLOR, font=fnt, tags=("trace",))
@@ -871,6 +895,7 @@ class MapView(ctk.CTkFrame):
                 m_fan = (i - (n - 1) / 2) * step if n > 1 and not cl["spread"] else 0.0
                 cl.setdefault("fan", {})[m.key] = m_fan
                 cl["off"][m.key] = offs[i]
+        routes = self._trace_routes() if self.traces else {}
         # prima le fidate, poi le non fidate sopra; la selezionata per ultima
         order = sorted(self.links, key=lambda x: (x.key == self.selected, not x.trusted, x.rate_in + x.rate_out))
         for link in order:
@@ -890,6 +915,9 @@ class MapView(ctk.CTkFrame):
             else:
                 x, y = screen(cl["lat"], cl["lon"])
                 pts = [(x + cl["off"][link.key][0], y + cl["off"][link.key][1])]
+            if home and routes.get(link.ip):
+                # traceroute fatto: la linea va dal PC ai router e arriva al punto di sempre della destinazione
+                pts = self._route_pts(pts[0], [screen(h["lat"], h["lon"]) for h in routes[link.ip]], pts[-1])
             end = pts[-1]
             lw = line_width(rate)
             if home and len(pts) > 1:
@@ -965,7 +993,7 @@ class MapView(ctk.CTkFrame):
                 c.create_text(x + r + 4, y, text=cl["place"] + (f"  +{len(cl['cities']) - 1}" if many else ""),
                               anchor="w", fill=theme.TEXT_SOFT, font=(theme.mono_font(), 9), tags=("label",))
         if self.traces:
-            self._draw_traces(screen, (hx, hy) if home else None)
+            self._draw_traces(screen, (hx, hy) if home else None, {p["link"].ip: p for p in self._paths})
         if home:
             sonar = c.create_oval(hx - 16, hy - 16, hx + 16, hy + 16, outline=_mix(theme.ACCENT, bg, 0.5),
                                   width=1, tags=("phone",))

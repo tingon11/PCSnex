@@ -377,8 +377,13 @@ class PcMixin:
         self._trace_busy = True
         self._trace_title = title
         n = len(targets)
-        # stato di ogni destinazione: "wait" -> "run" -> "done"
-        self._traces = [{"title": d, "ip": ip, "apps": list(apps), "hops": [], "state": "wait"} for d, ip, apps in targets]
+        # stato di ogni destinazione: "wait" -> "run" -> "done". Le tracce fatte prima restano (mappa e grafo):
+        # una destinazione già tracciata viene rifatta, le altre si aggiungono.
+        batch = [{"title": d, "ip": ip, "apps": list(apps), "hops": [], "state": "wait"} for d, ip, apps in targets]
+        new_ips = {t["ip"] for t in batch}
+        old = [t for t in getattr(self, "_traces", []) if t["ip"] not in new_ips]
+        self._trace_batch = batch
+        self._traces = batch + old
         if self.tab not in ("map", "graph") and not self._floating.get("map"):
             self._show_tab("map")              # dal grafo resta il grafo: la catena si disegna lì
         self._graph_t = 0.0
@@ -386,7 +391,7 @@ class PcMixin:
         self._trace_push()
         self.log(tr("traceroute verso {n} destinazioni di {t}…", n=n, t=title))
         lock = threading.Lock()
-        queue_ = list(self._traces)
+        queue_ = list(batch)
 
         def enrich(h) -> dict:
             d = {"ttl": h.ttl, "ip": h.ip, "rtt": h.rtt, "final": h.final, "lat": None, "lon": None}
@@ -425,7 +430,7 @@ class PcMixin:
             for t in threads:
                 t.join()
             time.sleep(2)                         # i nomi inversi arrivano dopo: un secondo giro
-            for t in self._traces:
+            for t in batch:
                 for h in t["hops"]:
                     if h["ip"] and not is_private(h["ip"]) and not h.get("name"):
                         h["name"] = self.rdns.get(h["ip"]) or ""
@@ -445,15 +450,19 @@ class PcMixin:
         if not traces:
             self.map.set_traces([], "")
             return
-        n = len(traces)
-        done = sum(1 for t in traces if t["state"] == "done")
+        batch = getattr(self, "_trace_batch", traces)
+        n = len(batch)
+        done = sum(1 for t in batch if t["state"] == "done")
         title = self._trace_title
         bar = tr("Traceroute {t}: {d}/{n}…", t=title, d=done, n=n) if done < n else tr("Traceroute {t}", t=title)
+        if len(traces) > n:
+            bar += "  ·  " + tr("{n} catene in tutto", n=len(traces))
         self.map.set_traces(self._trace_visible(), bar)
         self._trace_window_update()
 
     def _trace_clear(self) -> None:
         self._traces = []
+        self._trace_batch = []
         self._graph_t = 0.0
         self.map.set_traces([], "")
         w = getattr(self, "_trace_win", None)
@@ -507,16 +516,19 @@ class PcMixin:
         except tk.TclError:
             return
         traces = self._traces
-        n = len(traces)
-        done = sum(1 for t in traces if t["state"] == "done")
-        running = [t["title"] for t in traces if t["state"] == "run"]
+        batch = getattr(self, "_trace_batch", traces)
+        n = len(batch)
+        done = sum(1 for t in batch if t["state"] == "done")
+        running = [t["title"] for t in batch if t["state"] == "run"]
         self._tw_title.configure(text=f"⤳ Traceroute · {self._trace_title}")
         status = tr("{d} di {n} destinazioni completate", d=done, n=n)
         if running:
             status += "  ·  " + tr("in corso: {x}", x=", ".join(running))
         elif done == n:
-            reached = sum(1 for t in traces if any(h["final"] for h in t["hops"]))
+            reached = sum(1 for t in batch if any(h["final"] for h in t["hops"]))
             status += "  ·  " + tr("raggiunte {r} di {n}", r=reached, n=n)
+        if len(traces) > n:
+            status += "  ·  " + tr("{n} catene in tutto", n=len(traces))
         self._tw_status.configure(text=status)
         self._tw_bar.set(done / n if n else 0)
         tree = self._tw_table.tree
@@ -540,14 +552,21 @@ class PcMixin:
 
     # ---------------------------------------------------------------- catena sul grafo
     def _trace_graph(self, nodes: dict, edges: dict, Node, Edge) -> None:
-        """Aggiunge al grafo i router di ogni traccia: app -> router 1 -> ... -> destinazione."""
+        """I router di ogni traccia vanno sulla linea che c'è già: organizzazione -> router 1 -> ... -> destinazione
+        (la destinazione resta il suo nodo, niente doppioni). I router comuni a più tracce sono un nodo solo."""
         for t in self._trace_visible():
-            app = next((a for a in t["apps"] if f"app:{a}" in nodes), None)
-            if app is None:
+            did = f"dest:{t['title']}"
+            dest = nodes.get(did)
+            if dest is None:
                 continue
-            prev = f"app:{app}"
+            top = dest.parent if dest.parent in nodes else next(
+                (f"app:{a}" for a in t["apps"] if f"app:{a}" in nodes), None)
+            if top is None:
+                continue
+            old = edges.get((top, did))
+            chain = []
             for h in t["hops"]:
-                if h["final"]:
+                if h["final"] or (h["ip"] and h["ip"] == t["ip"]):
                     break
                 if h["ip"]:
                     hid = f"hop:{h['ip']}"
@@ -556,14 +575,20 @@ class PcMixin:
                 else:
                     hid = f"hop:*:{t['ip']}:{h['ttl']}"
                     label = "*"
+                chain.append((hid, label, h))
+            if not chain:
+                continue
+            prev = top
+            for hid, label, h in chain:
                 if hid not in nodes:
                     nodes[hid] = Node(hid, "hop", label, color=self.TRACE_INK, glyph=str(h["ttl"]),
                                       size=16 if h["ip"] else 12, parent=prev, info={"hop": h, "trace": t["title"]})
-                edges.setdefault((prev, hid), Edge(prev, hid, 1, color=self.TRACE_INK))
+                e = edges.setdefault((prev, hid), Edge(prev, hid, 1, color=self.TRACE_INK))
+                if old is not None:                      # il traffico continua a scorrere lungo la catena
+                    e.rate_out, e.rate_in, e.active = old.rate_out, old.rate_in, old.active
                 prev = hid
-            # la catena finisce in un nodo suo (la destinazione è già sotto la sua organizzazione)
-            did = f"tend:{t['ip']}"
-            reached = any(h["final"] for h in t["hops"])
-            nodes[did] = Node(did, "dest", t["title"] + ("" if reached else "  (?)"), color=self.TRACE_INK, size=22,
-                              parent=prev, info={"dest": t["title"]})
-            edges.setdefault((prev, did), Edge(prev, did, 1, color=self.TRACE_INK))
+            e = edges.setdefault((prev, did), Edge(prev, did, 1, color=self.TRACE_INK))
+            if old is not None:
+                e.rate_out, e.rate_in, e.active = old.rate_out, old.rate_in, old.active
+                del edges[(top, did)]                    # la linea diretta diventa la catena dei router
+            dest.parent = prev
