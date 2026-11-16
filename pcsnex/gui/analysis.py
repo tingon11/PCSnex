@@ -470,6 +470,7 @@ class AnalysisMixin:
             e.rate_out, e.rate_in, e.active = (e_out if e_out >= 1 else 0.0), (e_in if e_in >= 1 else 0.0), live
             new_prev[key], new_ema[key] = (out, inn), (e.rate_out, e.rate_in)
         self._graph_flow = (new_prev, new_ema)
+        self._trace_graph(nodes, edges, Node, Edge)
         self.graph.set_graph(list(nodes.values()), list(edges.values()))
         self.graph.set_scale([(c, tr(n)) for c, n in zip(risk.COLORS, risk.NAMES)], tr("pericolosità:"))
         n_app = sum(1 for n in nodes.values() if n.kind == "app")
@@ -495,6 +496,18 @@ class AnalysisMixin:
             self._select_dest_details(node.label, extra)
         elif node.kind == "app":
             self._set_details(self._app_summary(node.info.get("pkg", "")))
+        elif node.kind == "hop":
+            h = node.info.get("hop") or {}
+            lines = [f"{tr('router')} {h.get('ttl')} · {h.get('ip') or '*'}",
+                     tr("traceroute verso {d}", d=node.info.get("trace", "")), ""]
+            if h.get("ip"):
+                org = (str(h.get("asn", "")) + " " + str(h.get("org", ""))).strip()
+                lines += [f"{'ms':<13}{h.get('rtt') if h.get('rtt') is not None else '-'}",
+                          f"{tr('operatore'):<13}{org or '-'}",
+                          f"{tr('luogo'):<13}{h.get('place') or '-'}", f"{tr('nome'):<13}{h.get('name') or '-'}"]
+            else:
+                lines.append(tr("il router non risponde (succede spesso)"))
+            self._set_details("\n".join(lines))
         elif node.kind == "org":
             org = node.info.get("org", "")
             rows = [c for c in self.mon.snapshot() if (c.org or tr("organizzazione sconosciuta")) == org]

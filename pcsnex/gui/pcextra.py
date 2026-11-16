@@ -345,9 +345,10 @@ class PcMixin:
 
     # ================================================================ traceroute
     TRACE_MAX = 12            # destinazioni tracciate per un'app (le più usate)
+    TRACE_INK = "#d97706"     # colore dei router nel grafo (sfondo chiaro)
 
     def _trace_selected(self) -> None:
-        """Pulsante ⤳ Traceroute: l'app selezionata (grafo, profilo) oppure la destinazione selezionata."""
+        """Pulsante ⤳ Trace: l'app selezionata (grafo, profilo) oppure la destinazione selezionata."""
         app = getattr(self, "_sel_app", None)
         if app:
             return self._trace_app(app)
@@ -355,7 +356,8 @@ class PcMixin:
         if not dest or not g:
             return self.log(tr("seleziona un'app (nodo del grafo o profilo) o una destinazione, poi premi Traceroute"), "err")
         ips = [ip for ip in sorted(g.ips) if not is_private(ip)][:4]
-        self._trace_start(dest, [(dest, ip) for ip in ips])
+        apps = sorted({c.app for c in self.mon.snapshot() if self.mon.dest_label(c) == dest})
+        self._trace_start(dest, [(dest, ip, apps) for ip in ips])
 
     def _trace_app(self, pkg: str) -> None:
         by_ip: dict[str, list] = {}
@@ -363,10 +365,10 @@ class PcMixin:
             if c.app == pkg and c.dst_port != 53 and not is_private(c.dst_ip):
                 v = by_ip.setdefault(c.dst_ip, [self.mon.dest_label(c), 0])
                 v[1] += c.bytes_in + c.bytes_out + 1
-        targets = [(d, ip) for ip, (d, _w) in sorted(by_ip.items(), key=lambda kv: -kv[1][1])][:self.TRACE_MAX]
+        targets = [(d, ip, [pkg]) for ip, (d, _w) in sorted(by_ip.items(), key=lambda kv: -kv[1][1])][:self.TRACE_MAX]
         self._trace_start(self.mon.app_label(pkg), targets)
 
-    def _trace_start(self, title: str, targets: list[tuple[str, str]]) -> None:
+    def _trace_start(self, title: str, targets: list[tuple]) -> None:
         from .. import trace
         if not targets:
             return self.log(tr("nessuna destinazione pubblica da tracciare"), "err")
@@ -374,14 +376,17 @@ class PcMixin:
             return self.log(tr("traceroute già in corso…"))
         self._trace_busy = True
         self._trace_title = title
-        self._traces: list[dict] = []
         n = len(targets)
-        self.map.set_traces([], tr("Traceroute {t}: 0/{n}…", t=title, n=n))
-        if self.tab != "map" and not self._floating.get("map"):
-            self._show_tab("map")
+        # stato di ogni destinazione: "wait" -> "run" -> "done"
+        self._traces = [{"title": d, "ip": ip, "apps": list(apps), "hops": [], "state": "wait"} for d, ip, apps in targets]
+        if self.tab not in ("map", "graph") and not self._floating.get("map"):
+            self._show_tab("map")              # dal grafo resta il grafo: la catena si disegna lì
+        self._graph_t = 0.0
+        self._trace_window()
+        self._trace_push()
         self.log(tr("traceroute verso {n} destinazioni di {t}…", n=n, t=title))
         lock = threading.Lock()
-        pending = list(targets)
+        queue_ = list(self._traces)
 
         def enrich(h) -> dict:
             d = {"ttl": h.ttl, "ip": h.ip, "rtt": h.rtt, "final": h.final, "lat": None, "lon": None}
@@ -398,18 +403,19 @@ class PcMixin:
         def worker():
             while True:
                 with lock:
-                    if not pending:
+                    if not queue_:
                         return
-                    dest, ip = pending.pop(0)
+                    t = queue_.pop(0)
+                    t["state"] = "run"
+                self._ui(self._trace_push)
                 try:
-                    hops = [enrich(h) for h in trace.traceroute(ip)]
+                    hops = [enrich(h) for h in trace.traceroute(t["ip"])]
                 except Exception as e:  # noqa: BLE001
-                    self.log(f"traceroute {ip}: {e}", "err")
+                    self.log(f"traceroute {t['ip']}: {e}", "err")
                     hops = []
-                with lock:
-                    self._traces.append({"title": dest, "ip": ip, "hops": hops})
-                    done = len(self._traces)
-                self._ui(self._trace_show, done, n)
+                t["hops"], t["state"] = hops, "done"
+                self._graph_t = 0.0
+                self._ui(self._trace_push)
 
         threads = [threading.Thread(target=worker, daemon=True) for _ in range(min(3, n))]
         for t in threads:
@@ -418,30 +424,146 @@ class PcMixin:
         def wait():
             for t in threads:
                 t.join()
+            time.sleep(2)                         # i nomi inversi arrivano dopo: un secondo giro
+            for t in self._traces:
+                for h in t["hops"]:
+                    if h["ip"] and not is_private(h["ip"]) and not h.get("name"):
+                        h["name"] = self.rdns.get(h["ip"]) or ""
             self._trace_busy = False
             self.log(tr("traceroute finito: {n} destinazioni", n=n), "ok")
+            self._ui(self._trace_push)
+            # sul grafo la catena è cresciuta verso il basso: si inquadra tutto
+            self._ui(lambda: self.after(2500, lambda: self.graph.fit() if self.tab == "graph" else None))
         threading.Thread(target=wait, daemon=True).start()
 
-    def _trace_show(self, done: int, n: int) -> None:
+    def _trace_visible(self) -> list[dict]:
+        """Le tracce delle app visibili (Nascondi tutte / app tolta dall'elenco le nascondono)."""
+        return [t for t in getattr(self, "_traces", []) if t["hops"] and any(self._app_shown(a) for a in t["apps"])]
+
+    def _trace_push(self) -> None:
+        traces = getattr(self, "_traces", [])
+        if not traces:
+            self.map.set_traces([], "")
+            return
+        n = len(traces)
+        done = sum(1 for t in traces if t["state"] == "done")
         title = self._trace_title
         bar = tr("Traceroute {t}: {d}/{n}…", t=title, d=done, n=n) if done < n else tr("Traceroute {t}", t=title)
-        self.map.set_traces(list(self._traces), bar)
-        lines = [f"TRACEROUTE · {title}", tr("{d} di {n} destinazioni · * = router che non risponde", d=done, n=n), ""]
-        for t in self._traces:
-            reached = any(h["final"] for h in t["hops"])
-            lines.append(f"{t['title']}  ({t['ip']})" + ("" if reached else "  · " + tr("non raggiunta")))
-            for h in t["hops"]:
-                if not h["ip"]:
-                    lines.append(f"  {h['ttl']:>2}  *")
-                    continue
-                where = tr("rete locale / operatore") if is_private(h["ip"]) else (h.get("place") or "")
-                org = f"{h.get('asn', '')} {h.get('org', '')}".strip()
-                lines.append(f"  {h['ttl']:>2}  {h['ip']:<15} {str(h['rtt']) + ' ms' if h['rtt'] is not None else '':>7}  "
-                             f"{org[:28]}" + (f" · {where}" if where else "") + (f" · {h['name']}" if h.get("name") else ""))
-            lines.append("")
-        self._details_dest = None
-        self._set_details("\n".join(lines))
+        self.map.set_traces(self._trace_visible(), bar)
+        self._trace_window_update()
 
     def _trace_clear(self) -> None:
         self._traces = []
+        self._graph_t = 0.0
         self.map.set_traces([], "")
+        w = getattr(self, "_trace_win", None)
+        if w is not None and w.winfo_exists():
+            w.destroy()
+
+    # ---------------------------------------------------------------- finestra dei risultati
+    def _trace_window(self) -> None:
+        w = getattr(self, "_trace_win", None)
+        if w is not None and w.winfo_exists():
+            w.deiconify()
+            w.lift()
+            return
+        f = self.fonts
+        w = ctk.CTkToplevel(self, fg_color=theme.BG)
+        w.title("Traceroute · PCSnex")
+        w.geometry(f"900x560+{self.winfo_rootx() + 180}+{self.winfo_rooty() + 120}")
+        w.transient(self)
+        self._trace_win = w
+        box = ctk.CTkFrame(w, fg_color=theme.PANEL, border_width=1, border_color=theme.BORDER, corner_radius=4)
+        box.pack(fill="both", expand=True, padx=8, pady=8)
+        self._tw_title = ctk.CTkLabel(box, text="", font=(theme.ui_font(), 16, "bold"), text_color=theme.TEXT, anchor="w")
+        self._tw_title.pack(fill="x", padx=16, pady=(12, 2))
+        self._tw_status = ctk.CTkLabel(box, text="", font=f.small, text_color=theme.TEXT_DIM, anchor="w", justify="left")
+        self._tw_status.pack(fill="x", padx=16)
+        self._tw_bar = ctk.CTkProgressBar(box, height=8, progress_color="#f5b942")
+        self._tw_bar.pack(fill="x", padx=16, pady=(6, 8))
+        cols = [("dest", tr("Destinazione"), 200, True, "w"), ("hop", "Hop", 40, False, "e"), ("ip", "IP", 130, False, "w"),
+                ("ms", "ms", 50, False, "e"), ("org", tr("Operatore"), 190, True, "w"), ("place", tr("Luogo"), 150, True, "w"),
+                ("name", tr("Nome"), 200, True, "w")]
+        self._tw_table = Table(box, cols, tags={"row": theme.TEXT, "head": "#f5b942", "star": theme.TEXT_FAINT,
+                                                "lan": theme.TEXT_DIM, "final": theme.OK})
+        self._tw_table.pack(fill="both", expand=True, padx=16)
+        ctk.CTkLabel(box, text=tr("* = il router non risponde (succede spesso) · in verde la destinazione raggiunta"),
+                     font=f.small, text_color=theme.TEXT_DIM, anchor="w").pack(fill="x", padx=16, pady=(6, 0))
+        foot = ctk.CTkFrame(box, fg_color="transparent")
+        foot.pack(fill="x", padx=16, pady=10)
+        button(foot, tr("Chiudi"), w.withdraw, primary=True).pack(side="right")
+        button(foot, tr("Togli dalla mappa e dal grafo"), self._trace_clear, danger=True).pack(side="right", padx=(0, 8))
+        button(foot, tr("Mappa"), lambda: self._show_tab("map")).pack(side="right", padx=(0, 8))
+        button(foot, tr("Grafo"), lambda: self._show_tab("graph")).pack(side="right", padx=(0, 8))
+        w.protocol("WM_DELETE_WINDOW", w.withdraw)
+        w.bind("<Escape>", lambda _e: w.withdraw())
+        w.after(60, lambda: w.lift() if w.winfo_exists() else None)
+
+    def _trace_window_update(self) -> None:
+        w = getattr(self, "_trace_win", None)
+        try:
+            if w is None or not w.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        traces = self._traces
+        n = len(traces)
+        done = sum(1 for t in traces if t["state"] == "done")
+        running = [t["title"] for t in traces if t["state"] == "run"]
+        self._tw_title.configure(text=f"⤳ Traceroute · {self._trace_title}")
+        status = tr("{d} di {n} destinazioni completate", d=done, n=n)
+        if running:
+            status += "  ·  " + tr("in corso: {x}", x=", ".join(running))
+        elif done == n:
+            reached = sum(1 for t in traces if any(h["final"] for h in t["hops"]))
+            status += "  ·  " + tr("raggiunte {r} di {n}", r=reached, n=n)
+        self._tw_status.configure(text=status)
+        self._tw_bar.set(done / n if n else 0)
+        tree = self._tw_table.tree
+        y = tree.yview()[0]
+        tree.delete(*tree.get_children())
+        for t in traces:
+            state = {"wait": tr("in attesa"), "run": tr("in corso…"), "done": ""}[t["state"]]
+            reached = any(h["final"] for h in t["hops"])
+            tree.insert("", "end", tags=["head"], values=(
+                t["title"], "", t["ip"], "", state or (tr("raggiunta") if reached else tr("non raggiunta")), "", ""))
+            for h in t["hops"]:
+                if not h["ip"]:
+                    tree.insert("", "end", tags=["star"], values=("", h["ttl"], "*", "", "", "", ""))
+                    continue
+                lan = is_private(h["ip"])
+                tree.insert("", "end", tags=["final" if h["final"] else "lan" if lan else "row"], values=(
+                    "", h["ttl"], h["ip"], h["rtt"] if h["rtt"] is not None else "",
+                    tr("rete locale / operatore") if lan else f"{h.get('asn', '')} {h.get('org', '')}".strip(),
+                    h.get("place", ""), h.get("name", "")))
+        tree.yview_moveto(y)
+
+    # ---------------------------------------------------------------- catena sul grafo
+    def _trace_graph(self, nodes: dict, edges: dict, Node, Edge) -> None:
+        """Aggiunge al grafo i router di ogni traccia: app -> router 1 -> ... -> destinazione."""
+        for t in self._trace_visible():
+            app = next((a for a in t["apps"] if f"app:{a}" in nodes), None)
+            if app is None:
+                continue
+            prev = f"app:{app}"
+            for h in t["hops"]:
+                if h["final"]:
+                    break
+                if h["ip"]:
+                    hid = f"hop:{h['ip']}"
+                    lan = is_private(h["ip"])
+                    label = h["ip"] + ("" if lan else f" · {(h.get('org') or '')[:22]}")
+                else:
+                    hid = f"hop:*:{t['ip']}:{h['ttl']}"
+                    label = "*"
+                if hid not in nodes:
+                    nodes[hid] = Node(hid, "hop", label, color=self.TRACE_INK, glyph=str(h["ttl"]),
+                                      size=16 if h["ip"] else 12, parent=prev, info={"hop": h, "trace": t["title"]})
+                edges.setdefault((prev, hid), Edge(prev, hid, 1, color=self.TRACE_INK))
+                prev = hid
+            # la catena finisce in un nodo suo (la destinazione è già sotto la sua organizzazione)
+            did = f"tend:{t['ip']}"
+            reached = any(h["final"] for h in t["hops"])
+            nodes[did] = Node(did, "dest", t["title"] + ("" if reached else "  (?)"), color=self.TRACE_INK, size=22,
+                              parent=prev, info={"dest": t["title"]})
+            edges.setdefault((prev, did), Edge(prev, did, 1, color=self.TRACE_INK))

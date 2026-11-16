@@ -41,11 +41,11 @@ EDGE_COLOR = "#94a3b8"
 NODE_BG = "#ffffff"
 TARGET_BG = "#fef3c7"
 TARGET_BORDER = "#b45309"
-KIND_COLOR = {"phone": TARGET_BORDER, "app": "#2563eb", "org": "#7c3aed", "dest": "#64748b", "dest_u": "#dc2626",
+KIND_COLOR = {"phone": TARGET_BORDER, "hop": "#d97706", "app": "#2563eb", "org": "#7c3aed", "dest": "#64748b", "dest_u": "#dc2626",
               "dest_t": "#059669", "country": "#0891b2"}
 KIND_SIZE = {"phone": 56, "app": 42, "org": 36, "dest": 24, "country": 32}
 LAYOUTS = ("organic", "circle", "tree", "grid")
-LEVEL = {"phone": 0, "app": 1, "org": 2, "dest": 3, "country": 3}
+LEVEL = {"phone": 0, "app": 1, "org": 2, "hop": 2, "dest": 3, "country": 3}
 TREE_WRAP = 8               # Gerarchico: oltre 8 foglie sotto un nodo vanno a blocchi di righe
 UNTANGLE_RUNS = 12          # tentativi di "Riduci incroci"
 UNTANGLE_BUDGET = 4.0       # secondi al massimo

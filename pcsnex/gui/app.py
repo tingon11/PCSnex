@@ -1320,6 +1320,8 @@ class App(AnalysisMixin, PcMixin, ctk.CTk):
         self._rate_ema.clear()
         self._map_sel = None
         self.map.selected = None
+        self._graph_t = 0.0
+        self._trace_push()
         if not self.pause_var.get():
             self._refresh()
 

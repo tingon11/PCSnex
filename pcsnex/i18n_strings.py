@@ -898,3 +898,8 @@ from .i18n_strings_pc2 import PC_STRINGS_2  # noqa: E402
 
 for _k, _v in PC_STRINGS_2.items():
     STRINGS.setdefault(_k, _v)
+
+from .i18n_strings_pc3 import PC_STRINGS_3  # noqa: E402
+
+for _k, _v in PC_STRINGS_3.items():
+    STRINGS.setdefault(_k, _v)
