@@ -367,7 +367,7 @@ class App(AnalysisMixin, PcMixin, ctk.CTk):
         if self.mon.hide_dns:
             self.sw_dns.select()
         place(self.sw_dns, pady=4)
-        self.sw_local = ctk.CTkSwitch(side, text=tr("Mostra indirizzi locali"), font=self.fonts.body,
+        self.sw_local = ctk.CTkSwitch(side, text=tr("Indirizzi locali su grafo e mappa"), font=self.fonts.body,
                                       command=self._toggle_local)
         if not self.mon.hide_local:
             self.sw_local.select()
@@ -1321,7 +1321,8 @@ class App(AnalysisMixin, PcMixin, ctk.CTk):
         self._apps_changed()
 
     def _toggle_local(self) -> None:
-        """Mostra / nasconde gli indirizzi locali: destinazioni in rete locale e router locali dei traceroute."""
+        """Grafo e mappa con o senza gli indirizzi locali (destinazioni in rete locale e router locali dei
+        traceroute, da cui passano tutte le catene). Le tabelle mostrano sempre tutto."""
         show = bool(self.sw_local.get())
         self.mon.hide_local = not show
         if self._live:
