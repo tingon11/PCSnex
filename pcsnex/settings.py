@@ -59,6 +59,7 @@ class Settings:
     home_country: str = ""               # paese della posizione rilevata dall'IP pubblico (scala di rischio)
     map_dark: bool = True                # mappa ricolorata in scuro, come il resto dell'interfaccia
     map_heat: bool = True                # mappa: stati colorati in base al traffico scambiato
+    show_local: bool = True              # mostra gli indirizzi locali (rete di casa, router dei traceroute)
     language: str = ""                   # lingua dell'interfaccia (vedi i18n.LANGUAGES); vuota = non ancora scelta
     terms_accepted: str = ""             # versione dei termini d'uso accettata (terms.TERMS_VERSION); vuota = mai
     terms_accepted_at: str = ""          # quando (data e ora locali)

@@ -1,6 +1,7 @@
 """Modello dati: connessioni osservate e aggregazione per destinazione/app."""
 from __future__ import annotations
 
+import ipaddress
 import json
 import threading
 import time
@@ -52,6 +53,15 @@ class Group:
 
 
 GROUP_MODES = ("dest+app", "dest", "app")
+
+
+def is_local(ip: str) -> bool:
+    """IP della rete locale (privati, link-local, multicast, loopback): router di casa, stampanti, NAS..."""
+    try:
+        a = ipaddress.ip_address(ip.split("%")[0])
+    except ValueError:
+        return False
+    return a.is_private or a.is_link_local or a.is_multicast or a.is_loopback
 RECORDED = ("conn", "update", "close", "bytes", "dns", "app", "proc")   # eventi salvati per il replay
 SORT_MODES = ("ultima vista", "n. connessioni", "prima vista", "destinazione", "traffico")
 
@@ -62,6 +72,7 @@ class Monitor:
     def __init__(self, rdns: ReverseDns, asn: AsnDb, hide_dns: bool = False, log_path: str | None = None):
         self.rdns, self.asn = rdns, asn
         self.hide_dns = hide_dns
+        self.hide_local = False                   # nasconde le destinazioni della rete locale (IP privati)
         self.conns: dict[str, Connection] = {}
         self.lock = threading.Lock()
         self.status = "avvio..."
@@ -230,6 +241,8 @@ class Monitor:
         filt = filt.lower()
         for c in self.snapshot():
             if self.hide_dns and c.dst_port == 53:
+                continue
+            if self.hide_local and is_local(c.dst_ip):
                 continue
             dest = self.dest_label(c)
             if filt and filt not in dest.lower() and filt not in c.app.lower() and filt not in c.dst_ip:

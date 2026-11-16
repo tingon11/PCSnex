@@ -21,6 +21,7 @@ from ..alerts import AlertEngine
 from ..geo import DBIP_ASN_FILE, DBIP_ASN_URL, download_dbip
 from ..i18n import language, tr
 from ..resolve import AsnDb
+from ..model import is_local
 from ..sessions import Session, SessionStore, compare, device_title
 from ..ui import _bytes, _t
 from . import theme
@@ -401,6 +402,8 @@ class AnalysisMixin:
             if c.dst_port == 53 or c.host_src == "dns-query":
                 continue
             if not self._app_shown(c.app):
+                continue
+            if self.mon.hide_local and is_local(c.dst_ip):
                 continue
             dest = self.mon.dest_label(c)
             trusted = trusted_dest.get(dest, self.trust.is_trusted(dest, (c.dst_ip,)))

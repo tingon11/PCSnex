@@ -570,8 +570,10 @@ class PcMixin:
                     break
                 if not h["ip"]:
                     continue                             # router che non risponde ("*"): non si disegna
-                hid = f"hop:{h['ip']}"
                 lan = is_private(h["ip"])
+                if lan and self.mon.hide_local:
+                    continue                             # router della rete locale / dell'operatore: spunta
+                hid = f"hop:{h['ip']}"
                 label = h["ip"] + ("" if lan else f" · {(h.get('org') or '')[:22]}")
                 chain.append((hid, label, h))
             if not chain:

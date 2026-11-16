@@ -36,7 +36,7 @@ from ..geo import DBIP_FILE, GeoDb, download_dbip, public_ip
 from .. import risk
 from .. import ipinfo
 from ..i18n import LANGUAGES, language, set_language, tr
-from ..model import SORT_MODES, Monitor
+from ..model import SORT_MODES, Monitor, is_local
 from ..replay import SPEEDS, Replay
 from ..resolve import AsnDb, ReverseDns
 from ..settings import Settings
@@ -142,6 +142,7 @@ class App(AnalysisMixin, PcMixin, ctk.CTk):
         self.rdns = ReverseDns(True)
         self.mon = Monitor(self.rdns, AsnDb(asn_path))
         self.mon.hide_dns = True
+        self.mon.hide_local = not self.settings.show_local
         self.sort_mode = SORT_MODES[0]
         self.trust = TrustStore(TRUST_FILE)
         self._log_lines: list[tuple[str, str]] = []
@@ -366,6 +367,11 @@ class App(AnalysisMixin, PcMixin, ctk.CTk):
         if self.mon.hide_dns:
             self.sw_dns.select()
         place(self.sw_dns, pady=4)
+        self.sw_local = ctk.CTkSwitch(side, text=tr("Mostra indirizzi locali"), font=self.fonts.body,
+                                      command=self._toggle_local)
+        if not self.mon.hide_local:
+            self.sw_local.select()
+        place(self.sw_local, pady=4)
         self.sw_rdns = ctk.CTkSwitch(side, text=tr("Reverse DNS degli IP"), font=self.fonts.body,
                                      command=lambda: setattr(self.rdns, "enabled", bool(self.sw_rdns.get())))
         if self.rdns.enabled:
@@ -1314,6 +1320,16 @@ class App(AnalysisMixin, PcMixin, ctk.CTk):
         self._app_visible[app] = bool(self._app_boxes[app][0].get())
         self._apps_changed()
 
+    def _toggle_local(self) -> None:
+        """Mostra / nasconde gli indirizzi locali: destinazioni in rete locale e router locali dei traceroute."""
+        show = bool(self.sw_local.get())
+        self.mon.hide_local = not show
+        if self._live:
+            self._live[0].hide_local = not show
+        self.settings.show_local = show
+        self.settings.save(CONFIG_FILE)
+        self._apps_changed()
+
     def _apps_changed(self) -> None:
         # niente "picchi" di velocità quando un'app ricompare: si riparte dai totali attuali
         self._rate_prev.clear()
@@ -1914,6 +1930,7 @@ class App(AnalysisMixin, PcMixin, ctk.CTk):
         if self._replay:
             self._exit_replay(quiet=True)
         rp = Replay(session, self.rdns, self.mon.asn, self.trust, self.geo, self.rep, tr, hide_dns=self.mon.hide_dns)
+        rp.mon.hide_local = self.mon.hide_local
         if not rp.events:
             return self.log(tr("questa sessione non ha gli eventi registrati (versione precedente): non si può rivedere"), "err")
         self._live = (self.mon, self.alerts)
@@ -2146,6 +2163,8 @@ class App(AnalysisMixin, PcMixin, ctk.CTk):
         per_app: dict[str, int] = {}
         for c in conns:
             if self.mon.hide_dns and c.dst_port == 53:
+                continue
+            if self.mon.hide_local and is_local(c.dst_ip):
                 continue
             dest = self.mon.dest_label(c)
             if dest not in trusted_dest:          # escluso dal filtro di ricerca
