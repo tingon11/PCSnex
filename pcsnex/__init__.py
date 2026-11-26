@@ -1,3 +1,3 @@
-"""PCSnex - monitor delle connessioni di rete di questo PC, raggruppate per programma (gemello di DroidSnex)."""
+"""PCSnex - monitor delle connessioni di rete di questo PC, raggruppate per programma."""
 __version__ = "1.0.1"
 DEFAULT_PORT = 8899        # porta dell'agent simulato (tools/fake_agent.py, modalità demo)

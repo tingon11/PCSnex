@@ -4,6 +4,7 @@
 
     python tools/make_manual.py                 # tutte le lingue
     python tools/make_manual.py --lang it,en    # solo alcune
+    python tools/make_manual.py --only 02-terms # solo alcuni screenshot, gli altri restano
 
 Niente catture dello schermo: ogni finestra di PCSnex è resa invisibile (trasparenza 0, i clic passano
 attraverso, non prende il fuoco) e la sua immagine si legge con PrintWindow, cioè dal contenuto della
@@ -311,6 +312,9 @@ def fake_trace(ip, *a, **k):
 
 
 # ============================================================================ un processo per lingua
+ONLY = {x.strip() for x in os.environ.get("PCSNEX_MANUAL_ONLY", "").split(",") if x.strip()}
+
+
 def one_language(lang: str, keep: bool = False) -> None:
     import tkinter as tk
     import customtkinter as ctk
@@ -410,7 +414,8 @@ def one_language(lang: str, keep: bool = False) -> None:
         win = win or app
         img, _o = capture(win)
         pts = [(n, rel(win, wd, where) if not isinstance(wd, tuple) else wd, off) for n, wd, where, off in marks]
-        save_png(annotate(img, pts), out / f"{name}.png")
+        if not ONLY or name in ONLY:
+            save_png(annotate(img, pts), out / f"{name}.png")
         shots.append(name)
 
     def find(root, cls=None, text=None):
@@ -720,6 +725,8 @@ def one_language(lang: str, keep: bool = False) -> None:
     def run(i=0):
         if i >= len(steps):
             return
+        if ONLY and ONLY <= set(shots) and i < len(steps) - 1:
+            i = len(steps) - 1                      # fatte quelle richieste: solo la chiusura
         delay, fn = steps[i]
 
         def go():
@@ -742,7 +749,10 @@ def main() -> int:
     ap.add_argument("--lang", default=",".join(LANGS))
     ap.add_argument("--one", help=argparse.SUPPRESS)
     ap.add_argument("--keep", action="store_true", help="non cancellare la cartella di lavoro temporanea")
+    ap.add_argument("--only", default="", help="solo questi screenshot, per esempio 02-terms (gli altri restano)")
     a = ap.parse_args()
+    if a.only:
+        os.environ["PCSNEX_MANUAL_ONLY"] = a.only
     if os.name != "nt":
         sys.exit("make_manual.py: serve Windows (PrintWindow)")
     if a.one:

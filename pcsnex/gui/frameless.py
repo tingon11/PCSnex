@@ -1,5 +1,5 @@
-# PCSnex — finestra senza barra, ripresa da AndrOsint.  Copyright (C) 2026 Andrea Cumini <andrea@osintinfo.net>
-"""Finestra senza barra del titolo (solo Windows), stile Seity.
+# PCSnex — finestra senza barra.  Copyright (C) 2026 Andrea Cumini <andrea@osintinfo.net>
+"""Finestra senza barra del titolo (solo Windows).
 
 La barra viene rimossa intercettando WM_NCCALCSIZE sulla finestra di Tk: la
 finestra resta NATIVA, quindi ridimensionamento dai bordi, Aero Snap, ombra,

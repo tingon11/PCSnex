@@ -1,6 +1,6 @@
 """Posizione del PC dal servizio di localizzazione di Windows (Wi-Fi, GPS se c'è, rete).
 
-Al posto della posizione GPS del telefono (DroidSnex) si chiede a Windows, con la classe .NET
+Si chiede a Windows, con la classe .NET
 System.Device.Location.GeoCoordinateWatcher lanciata da PowerShell: niente dipendenze, niente rete
 verso terzi da parte di PCSnex. Serve che in Impostazioni > Privacy e sicurezza > Posizione siano
 attivi "Servizi di localizzazione" e "Consenti alle app desktop di accedere alla posizione".

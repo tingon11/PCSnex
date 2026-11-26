@@ -3,7 +3,7 @@
 Serve l'esecuzione come amministratore. Una sessione ETW in tempo reale riceve un evento per ogni
 invio/ricezione con PID, byte, indirizzi e porte: da qui i byte di ogni connessione TCP e le
 "connessioni" UDP (QUIC, DNS, giochi, VoIP...) che le tabelle di Windows non mostrano.
-Niente contenuti: solo metadati, come in DroidSnex.
+Niente contenuti: solo metadati.
 
     k = KernelNetTrace(); k.start()      # thread: ProcessTrace blocca finché la sessione è aperta
     for ev in k.drain(): ...             # (opcode, proto, ipver, pid, size, a1, p1, a2, p2)

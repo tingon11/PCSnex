@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Agent finto che parla lo stesso protocollo JSON-lines di DroidSnex: genera connessioni simulate
+Sorgente demo che parla il protocollo JSON-lines di PCSnex: genera connessioni simulate
 per provare l'interfaccia (modalità demo) senza toccare la rete del PC:
 
     python tools/fake_agent.py --port 8899

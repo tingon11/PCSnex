@@ -2,18 +2,16 @@
 
 Ogni Start registra una sessione: connessioni, query DNS, app viste, alert e i
 dati del telefono. Alla fine (Stop o chiusura) viene scritta in
-pc/sessions/<telefono>/<data-ora>.json.gz; durante il monitor viene salvata
+sessions/<telefono>/<data-ora>.json.gz; durante il monitor viene salvata
 anche ogni minuto, così non si perde nulla se il programma crasha.
 
 Dalla versione 2 del formato la sessione contiene anche gli eventi ricevuti dal
-telefono con l'istante di arrivo ("events") e i segnalibri presi durante il monitor
+raccoglitore con l'istante di arrivo ("events") e i segnalibri presi durante il monitor
 ("marks": istante, nota, screenshot): servono al replay (replay.py). Le sessioni
 vecchie, senza eventi, si aprono e si confrontano ma non si possono rivedere.
 
-Il telefono è identificato con quello che adb permette di leggere: seriale,
-Android ID, modello e, quando il sistema li espone, IMEI e MAC Wi-Fi.
-La cartella del telefono prende il nome dall'IMEI se c'è, altrimenti
-dall'Android ID, altrimenti dal seriale.
+Il dispositivo è il PC (nome del computer e identificativo della macchina):
+le sessioni di ogni PC stanno in una cartella con il suo nome.
 """
 from __future__ import annotations
 

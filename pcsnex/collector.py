@@ -1,6 +1,6 @@
-"""Raccoglitore locale: le connessioni del PC, con gli stessi eventi dell'agent Android di DroidSnex.
+"""Raccoglitore locale: le connessioni del PC trasformate in eventi per il modello.
 
-Al posto dell'agent sul telefono (VPN + stream JSON via USB) qui un thread legge ogni secondo:
+Un thread legge ogni secondo:
 
   * la tabella delle connessioni TCP di Windows (GetExtendedTcpTable) con il PID del processo
     -> eventi "conn" e "close";

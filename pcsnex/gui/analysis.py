@@ -139,7 +139,7 @@ class AnalysisMixin:
         note(b, tr("Associa ogni IP al suo sistema autonomo (ASN) e all'organizzazione che lo gestisce: Google, Meta, "
                    "Amazon, un hoster sconosciuto… È la base del tab Grafo. Database gratuito di db-ip.com "
                    "(CC BY 4.0, mensile, ~8 MB). Va bene anche un GeoLite2-ASN.mmdb o un ip2asn-combined.tsv.gz "
-                   "copiato in pc/data.")).grid(row=0, column=0, sticky="ew")
+                   "copiato in data.")).grid(row=0, column=0, sticky="ew")
         self.asn_status = ctk.CTkLabel(b, text="", font=f.mono, text_color=theme.TEXT_SOFT, anchor="w", justify="left")
         self.asn_status.grid(row=1, column=0, sticky="ew", pady=(8, 4))
         self.asn_bar = ctk.CTkProgressBar(b, height=6)
@@ -158,7 +158,7 @@ class AnalysisMixin:
         note(b, tr("Blocklist pubbliche confrontate con domini e IP contattati: le destinazioni in lista hanno il badge "
                    "'tracker', 'malware' o 'tor' nelle tabelle e generano un alert. Le VPN vengono riconosciute dal nome "
                    "dell'organizzazione nel db ASN (badge 'vpn', indicativo). Si scaricano solo da qui (mai in "
-                   "automatico) in pc/data/reputation. Liste: {names}", names=names)).grid(row=0, column=0, sticky="ew")
+                   "automatico) in data/reputation. Liste: {names}", names=names)).grid(row=0, column=0, sticky="ew")
         self.rep_status = ctk.CTkLabel(b, text="", font=f.mono, text_color=theme.TEXT_SOFT, anchor="w", justify="left")
         self.rep_status.grid(row=1, column=0, sticky="ew", pady=(8, 4))
         self.rep_bar = ctk.CTkProgressBar(b, height=6)

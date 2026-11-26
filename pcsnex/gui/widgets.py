@@ -1,5 +1,5 @@
-# PCSnex — componenti grafici nello stile di AndrOsint.  Copyright (C) 2026 Andrea Cumini <andrea@osintinfo.net>
-"""Riquadri, pulsanti, tabella e pulsanti finestra, con lo stesso aspetto di AndrOsint."""
+# PCSnex — componenti grafici.  Copyright (C) 2026 Andrea Cumini <andrea@osintinfo.net>
+"""Riquadri, pulsanti, tabella e pulsanti finestra."""
 
 from __future__ import annotations
 
@@ -136,7 +136,7 @@ class Table(ctk.CTkFrame):
 
 
 class TabBar(ctk.CTkFrame):
-    """Schede orizzontali con lo stesso aspetto della navigazione di AndrOsint:
+    """Schede orizzontali con il loro aspetto:
     scheda attiva su fondo d'accento con barretta sotto, le altre attenuate.
 
     `items`: lista di (chiave, etichetta). Il conteggio accanto all'etichetta si

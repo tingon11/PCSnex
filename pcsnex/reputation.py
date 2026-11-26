@@ -1,7 +1,7 @@
 """Liste di reputazione (blocklist) locali: tracker, pubblicità e domini malevoli.
 
 Le liste si scaricano SOLO dal tab Config (mai in automatico) e finiscono in
-pc/data/reputation/<nome>.txt. Formato "hosts" (0.0.0.0 dominio) o un dominio
+data/reputation/<nome>.txt. Formato "hosts" (0.0.0.0 dominio) o un dominio
 per riga; le righe con # sono commenti. Il controllo è sul dominio e sui suoi
 genitori (tracker.ads.example.com -> ads.example.com -> example.com).
 

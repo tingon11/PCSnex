@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# PCSnex — logo e icona, stesso stile di AndrOsint.  Copyright (C) 2026 Andrea Cumini <andrea@osintinfo.net>
-"""Rigenera logo e icona dell'applicazione (stile AndrOsint / Seity).
+# PCSnex — logo e icona.  Copyright (C) 2026 Andrea Cumini <andrea@osintinfo.net>
+"""Rigenera logo e icona dell'applicazione.
 
 Il logo e' la scritta bicolore "PCSnex" nel carattere Panchang Semibold:
 prima parte bianca, seconda nel colore d'accento dell'interfaccia. L'icona e'
@@ -29,7 +29,7 @@ ASSETS = ROOT / "pcsnex" / "gui" / "assets"
 WORD_WHITE = "PC"
 WORD_ACCENT = "Snex"
 INITIALS = "PC"
-ACCENT = "#7b95dd"          # stesso accento di AndrOsint
+ACCENT = "#7b95dd"          # colore d'accento dell'interfaccia
 WEIGHT = b"Semibold"
 
 FONT_FILE = "Panchang-Variable.ttf"
@@ -49,7 +49,7 @@ _FONT_PATH: str | None = None
 
 
 def find_font() -> str | None:
-    """Panchang-Variable.ttf (come AndrOsint); in mancanza un file statico Panchang Semibold/Bold."""
+    """Panchang-Variable.ttf; in mancanza un file statico Panchang Semibold/Bold."""
     for folder in FONT_DIRS:
         if (folder / FONT_FILE).is_file():
             return str(folder / FONT_FILE)
@@ -96,7 +96,7 @@ def logo() -> Image.Image:
 
 
 def icon() -> Image.Image:
-    """Icona stile Seity: quadrato scuro arrotondato, iniziali, barretta d'accento."""
+    """Icona: quadrato scuro arrotondato, iniziali, barretta d'accento."""
     size = 1024
     k = size / 256
     image = Image.new("RGBA", (size, size), (0, 0, 0, 0))

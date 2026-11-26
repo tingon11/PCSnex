@@ -1,4 +1,4 @@
-"""Interfaccia grafica di PCSnex (CustomTkinter), nello stile di AndrOsint."""
+"""Interfaccia grafica di PCSnex (CustomTkinter)."""
 from .app import App, main
 
 __all__ = ["App", "main"]

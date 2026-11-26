@@ -1,12 +1,12 @@
 # PCSnex — interfaccia grafica.  Copyright (C) 2026 Andrea Cumini <andrea@osintinfo.net>
-"""Finestra principale di PCSnex, con l'impostazione di AndrOsint.
+"""Finestra principale di PCSnex.
 
 Intestazione (logo, dispositivo, stato) che fa da barra del titolo, colonna dei
 comandi a sinistra, al centro le schede Config / Untrusted / Trusted / Mappa,
 piede con lo stato.
 
-    python gui.py                         # usa adb e il telefono collegato
-    python gui.py --demo 127.0.0.1:8899   # collegati a tools/fake_agent.py, senza telefono
+    python gui.py                         # connessioni di questo PC
+    python gui.py --demo 127.0.0.1:8899   # dati simulati da tools/fake_agent.py
 """
 from __future__ import annotations
 
@@ -316,7 +316,7 @@ class App(AnalysisMixin, PcMixin, ctk.CTk):
                 frameless.enable_drag(self, w)
 
     def _build_side(self, body) -> None:
-        """Colonna dei comandi, con lo stesso aspetto della barra laterale di AndrOsint."""
+        """Colonna dei comandi, a sinistra."""
         side = ctk.CTkFrame(body, fg_color=theme.PANEL, corner_radius=0, width=SIDE_WIDTH)
         side.grid(row=0, column=0, sticky="ns")
         side.grid_propagate(False)
@@ -756,7 +756,7 @@ class App(AnalysisMixin, PcMixin, ctk.CTk):
         b.grid_columnconfigure(0, weight=1)
         note(b, tr("La mappa è disegnata dal programma con i dati di Natural Earth (pubblico dominio): nitida a ogni "
                    "zoom, con coste, laghi, fiumi, confini di stati e regioni e i nomi delle città. 'Scarica mappa' "
-                   "scarica una volta il livello città (~60 MB, ~10 MB su disco in pc/data); poi funziona senza "
+                   "scarica una volta il livello città (~60 MB, ~10 MB su disco in data); poi funziona senza "
                    "rete.")).grid(row=0, column=0, sticky="ew")
         self.sw_dark = ctk.CTkSwitch(b, text=tr("Mappa scura"), font=f.body, command=self._toggle_dark)
         if self.settings.map_dark:
@@ -784,7 +784,7 @@ class App(AnalysisMixin, PcMixin, ctk.CTk):
         b.grid_columnconfigure(0, weight=1)
         note(b, tr("La finestra 'Dettaglio IP' (pulsante nel riquadro Dettagli) raccoglie PTR, domini della sessione, "
                    "RDAP/WHOIS, certificato TLS e, se scaricate da qui, dice se l'IP sta nei range pubblici di AWS, "
-                   "Google Cloud, Azure, Cloudflare e Oracle (liste ufficiali, in pc/data/cloud, mai in automatico).")).grid(
+                   "Google Cloud, Azure, Cloudflare e Oracle (liste ufficiali, in data/cloud, mai in automatico).")).grid(
             row=0, column=0, sticky="ew")
         self.cloud_status = ctk.CTkLabel(b, text="", font=f.mono, text_color=theme.TEXT_SOFT, anchor="w", justify="left",
                                          wraplength=440)
@@ -968,7 +968,7 @@ class App(AnalysisMixin, PcMixin, ctk.CTk):
                     text_color=theme.WARN)
 
     def _job(self, name: str, fn) -> None:
-        """Download e rilevamenti in un thread a parte (non bloccano adb né l'interfaccia)."""
+        """Download e rilevamenti in un thread a parte (non bloccano l'interfaccia)."""
         if name in self._jobs:
             return self.log(tr("operazione già in corso…"))
         self._jobs.add(name)
@@ -1388,7 +1388,7 @@ class App(AnalysisMixin, PcMixin, ctk.CTk):
         self.ui_queue.put(("log", time.strftime("%H:%M:%S") + "  " + str(msg), kind))
 
     def _ui(self, fn, *args, **kw) -> None:
-        """Esegue fn(*args, **kw) nel thread dell'interfaccia (da usare dai thread di download/adb)."""
+        """Esegue fn(*args, **kw) nel thread dell'interfaccia (da usare dai thread di download e di raccolta)."""
         self.ui_queue.put(("call", fn, args, kw))
 
     def _write_log(self, line: str, kind: str) -> None:
@@ -1434,7 +1434,7 @@ class App(AnalysisMixin, PcMixin, ctk.CTk):
         self.state_label.configure(text=text, text_color=theme.TEXT if color == theme.OK else theme.TEXT_SOFT)
 
     def _run_bg(self, fn, *args) -> None:
-        """Operazioni adb (lente) fuori dal thread dell'interfaccia."""
+        """Operazioni lente fuori dal thread dell'interfaccia."""
         if self.busy:
             self.log(tr("operazione già in corso…"))
             return

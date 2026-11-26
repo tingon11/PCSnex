@@ -1,4 +1,4 @@
-DroidSnex
+PCSnex
 Copyright (C) 2026 Andrea Cumini <andrea@osintinfo.net> - www.osintinfo.net
 
 This program is free software: you can redistribute it and/or modify it under
@@ -10,19 +10,19 @@ This program is distributed in the hope that it will be useful, but WITHOUT ANY
 WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
 PARTICULAR PURPOSE.
 
-DroidSnex's approach (local VpnService + user-space TCP/UDP stack) is the same
-as tools like PCAPdroid (GPL-3.0, Emanuele Faranda); no PCAPdroid code is used:
-the code of this repository is written from scratch.
+PCSnex reads only connection metadata through documented Windows APIs
+(IP Helper, Toolhelp, Event Tracing for Windows) via ctypes: no driver is
+installed and no traffic content is captured or decrypted.
 
 -------------------------------------------------------------------------------
-Required attributions for data used by DroidSnex
+Required attributions for data used by PCSnex
 -------------------------------------------------------------------------------
 
 * IP Geolocation by DB-IP - https://db-ip.com
   DB-IP City Lite / ASN Lite databases, licensed under the Creative Commons
   Attribution 4.0 International License (CC BY 4.0).
   The databases are downloaded by the user at runtime and are not
-  redistributed with DroidSnex.
+  redistributed with PCSnex.
 
 * Made with Natural Earth. Free vector and raster map data
   @ naturalearthdata.com (public domain).

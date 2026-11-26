@@ -1,5 +1,5 @@
-# PCSnex — tema grafico ripreso da AndrOsint.  Copyright (C) 2026 Andrea Cumini <andrea@osintinfo.net>
-"""Aspetto dell'interfaccia: tema scuro stile Seity, identico ad AndrOsint.
+# PCSnex — tema grafico.  Copyright (C) 2026 Andrea Cumini <andrea@osintinfo.net>
+"""Aspetto dell'interfaccia: tema scuro.
 
 Palette, caratteri, tema CustomTkinter e stile delle tabelle ttk. Il tema e'
 solo scuro: apply() va chiamata una volta, prima di creare qualsiasi widget.
@@ -20,7 +20,7 @@ ASSETS = Path(__file__).resolve().parent / "assets"
 LOGO_FILE = ASSETS / "logo.png"
 ICON_FILE = ASSETS / "pcsnex.ico"
 ICON_PNG = ASSETS / "pcsnex.png"
-APP_USER_MODEL_ID = "SeityAI.PCSnex"
+APP_USER_MODEL_ID = "osintinfo.PCSnex"
 
 PAD = 12
 GAP = 8
