@@ -7,6 +7,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
     from pcsnex.gui import main  # noqa: E402
 except ImportError as e:
-    sys.exit(f"Manca una dipendenza della GUI ({e.name}). Installa con:  pip install -r requirements-gui.txt")
+    sys.exit(f"Manca una dipendenza della GUI ({e.name}). Installa con:  pip install -r requirements.txt")
 
 raise SystemExit(main())

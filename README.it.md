@@ -2,6 +2,8 @@
 
 [English](README.md) · **Italiano**
 
+> 📖 **Manuale utente** in 9 lingue, con screenshot annotati: [MANUAL.md](MANUAL.md) · [manuale in italiano](docs/manual/it/MANUAL.md)
+
 Monitor delle connessioni di rete di **questo PC** (Windows). Mostra in tempo reale **verso quali
 destinazioni (IP, dominio, porta) si collega ogni programma**, raggruppate per programma, con le stesse
 viste, gli stessi filtri e le stesse analisi del gemello [DroidSnex](https://github.com/tingon11/DroidSnex)

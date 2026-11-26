@@ -16,7 +16,7 @@ Ultima verifica: novembre 2026.
 | Componente | Uso | Licenza | Note |
 |---|---|---|---|
 | Python e libreria standard | [requisito] | PSF License 2.0 | https://docs.python.org/3/license.html |
-| [CustomTkinter](https://github.com/TomSchimansky/CustomTkinter) | GUI (`requirements-gui.txt`) | MIT, © 2023 Tom Schimansky | installato con pip |
+| [CustomTkinter](https://github.com/TomSchimansky/CustomTkinter) | GUI (`requirements.txt`) | MIT, © 2023 Tom Schimansky | installato con pip |
 | ↳ font Roboto inclusi in CustomTkinter | GUI | Apache-2.0, © Google | file del pacchetto customtkinter |
 | ↳ [darkdetect](https://github.com/albertosottile/darkdetect) | dipendenza di CustomTkinter | BSD-3-Clause, © 2019 Alberto Sottile | |
 | ↳ [packaging](https://github.com/pypa/packaging) | dipendenza di CustomTkinter | Apache-2.0 oppure BSD-2-Clause (a scelta) | |

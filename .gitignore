@@ -1,11 +1,15 @@
 # ---------------------------------------------------------------- dati personali: MAI nel repository
 # config.json contiene le chiavi API (VirusTotal, AbuseIPDB, ...), la posizione di casa e i percorsi locali
 config.json
-# destinazioni fidate, sessioni registrate, catture (pcap/csv/json), screenshot e report: traffico del PC
+# destinazioni fidate, sessioni registrate, catture (pcap/csv/json/pdf), screenshot e report: traffico del PC
 trusted.json
 sessions/
 captures/
 pcsnex-report-*.html
+pcsnex-report-*.pdf
+dettaglio-*.json
+dettaglio-*.txt
+stream-*.jsonl
 *.pem
 *.key
 .env
@@ -14,10 +18,11 @@ pcsnex-report-*.html
 # ---------------------------------------------------------------- file scaricati dal tab Config (non ridistribuibili)
 data/
 
-# ---------------------------------------------------------------- compilati
+# ---------------------------------------------------------------- compilati e pacchetti (lo zip va nella release, non nel repo)
 dist/
 build/
 *.spec
+*.zip
 
 # ---------------------------------------------------------------- Python
 __pycache__/

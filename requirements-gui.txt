@@ -1,3 +1,0 @@
-# Interfaccia grafica (python gui.py)
-customtkinter>=5.2,<6
-pillow>=10

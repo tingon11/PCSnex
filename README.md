@@ -2,6 +2,8 @@
 
 **English** · [Italiano](README.it.md)
 
+> 📖 **User manual** in 9 languages, with annotated screenshots: [MANUAL.md](MANUAL.md) · [English manual](docs/manual/en/MANUAL.md)
+
 Network connection monitor for **this PC** (Windows). It shows in real time **which destinations
 (IP, domain, port) every program connects to**, grouped by program, with the same views, filters and
 analysis as its twin [DroidSnex](https://github.com/tingon11/DroidSnex) (which does the same for an

@@ -116,7 +116,8 @@ def build_exe(console: bool) -> str:
     for name in PRIVATE:                             # mai dati personali o file scaricati nella release
         if os.path.exists(os.path.join(folder, name)):
             sys.exit(f"dist/PCSnex/{name} non deve stare nella release: toglilo e rilancia")
-    archive = shutil.make_archive(os.path.join(ROOT, "dist", f"PCSnex-{ver}"), "zip",
+    arch = "x64" if sys.maxsize > 2 ** 32 else "x86"
+    archive = shutil.make_archive(os.path.join(ROOT, "dist", f"PCSnex-{ver}-{arch}"), "zip",
                                   root_dir=os.path.join(ROOT, "dist"), base_dir="PCSnex")
     say(f"fatto: {folder}  ·  zip: {os.path.basename(archive)}")
     return exe
